@@ -1,0 +1,19 @@
+dataset_root: 'examples/spider_dataset/'
+image_query: '`source` == "raw" and `suffix`'
+label_map_query: '`pipeline` == "segmentation"'
+spinal_canal_label: 100
+output_derivative_name: straightened
+
+level_coordinates:
+  201: 0
+  202: 40
+  203: 80
+  204: 120
+  205: 160
+  206: 200
+  207: 240
+  208: 280
+  209: 220
+
+level_smoothing_mm: 40
+centerline_smoothing_mm: 20
