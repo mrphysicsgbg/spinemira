@@ -35,6 +35,7 @@ spinemira/
 │   ├── image.py             # General image processing
 │   ├── logging.py           # Task logging utilities
 │   ├── mids.py              # MIDS-related tasks (query, index, etc.)
+│   ├── morphology.py        # Morphological operations (e.g., spine straightening)
 │   ├── segmentation.py      # Segmentation and label metadata tasks
 │   └── utils.py             # Utility tasks
 │
@@ -50,6 +51,7 @@ spinemira/
 │   │   ├── histogram/       # Histogram matching normalization
 │   │   └── scale/           # Scale normalization
 │   ├── segmentation/        # TotalSpineSeg, MuscleMap, and spinal canal workflows
+|   ├── straighten/          # Spine straightening
 │   └── totalspineseg/       # Earlier TotalSpineSeg workflow
 │
 └── tests/                   # Unit and integration tests
@@ -61,16 +63,17 @@ spinemira provides the following command-line scripts that can be executed as mo
 
 ### Installed Scripts (via `pip install`)
 
-| Command                         | Description                                      |
-|---------------------------------|--------------------------------------------------|
-| `spinemira-disc-metrics`        | Run the disc analysis workflow                   |
-| `spinemira-collect-metrics`     | Run the collect metrics workflow                 |
-| `spinemira-normalize-histogram` | Run the normalize by histogram workflow          |
-| `spinemira-normalize-scale`     | Run the normalize by scaling workflow            |
-| `spinemira-totalspineseg`       | Run the earlier TotalSpineSeg workflow           |
-| `spinemira-segment-totalspineseg` | Segment spine structures with TotalSpineSeg      |
-| `spinemira-segment-musclemap`   | Segment muscles with MuscleMap                   |
-| `spinemira-segment-sct-canal`   | Segment the spinal canal in T2-weighted images   |
+| Command                          | Description                                      |
+|----------------------------------|--------------------------------------------------|
+| `spinemira-disc-metrics`         | Run the disc analysis workflow                   |
+| `spinemira-collect-metrics`      | Run the collect metrics workflow                 |
+| `spinemira-normalize-histogram`  | Run the normalize by histogram workflow          |
+| `spinemira-normalize-scale`      | Run the normalize by scaling workflow            |
+| `spinemira-totalspineseg`        | Run the earlier TotalSpineSeg workflow           |
+| `spinemira-segment-totalspineseg`| Segment spine structures with TotalSpineSeg      |
+| `spinemira-segment-musclemap`    | Segment muscles with MuscleMap                   |
+| `spinemira-segment-sct-canal`    | Segment the spinal canal in T2-weighted images   |
+| `spinemira-straighten`           | Straightens spines based on segmented canal      |
 
 ### Segmentation
 
@@ -118,6 +121,9 @@ python -m spinemira.workflows.normalization.scale
 
 # Collect metrics
 python -m spinemira.workflows.metrics.collect
+
+# Straighten spine
+python -m spinemira.workflows.straighten
 ```
 
 ### Common Options
@@ -164,6 +170,9 @@ All CLI scripts support the following Pydra execution options:
 7. **[Collect metrics](./src/spinemira/workflows/metrics/collect/README.md)** (`spinemira.workflows.metrics.collect`)
    - Collects data from sidecars, path entities and participants.tsv
    - Assembles specified data into a table
+
+8. **[Straighten](./src/spinemira/workflows/straighten/README.md)** (`spinemira.workflows.straighten`)
+   - Straightens spines based on segmentation of the spinal canal
 
 ### Legacy and In-Development
 

@@ -55,6 +55,7 @@ spinemira-totalspineseg = "spinemira.workflows.totalspineseg.cli:main"
 spinemira-segment-totalspineseg = "spinemira.workflows.segmentation.totalspineseg.cli:main"
 spinemira-segment-musclemap = "spinemira.workflows.segmentation.musclemap.cli:main"
 spinemira-segment-sct-canal = "spinemira.workflows.segmentation.sct_canal.cli:main"
+spinemira-straighten = "spinemira.workflows.straighten.cli:main"
 
 [tool.hatch.build.targets.sdist]
 include = ["src/spinemira"]
