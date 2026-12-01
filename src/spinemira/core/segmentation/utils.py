@@ -106,40 +106,51 @@ def get_roi_mask(
     sitk.Image
         ROI mask
     """
-    label_mask_array = sitk.GetArrayViewFromImage(label_mask)
 
-    # Get the coordinates of the non-zero points in the binary mask
-    points = np.argwhere(label_mask_array > 0)
-
-    # Compute the convex hull
-    hull = ConvexHull(points)
-
-    # Use Delaunay triangulation for point-in-hull testing
-    delaunay = Delaunay(points[hull.vertices])
-
-    roi_mask_arr = np.zeros_like(label_mask_array, dtype=bool)
-
-    # Generate all possible points within the mask's bounding box
-    x, y, z = np.indices(label_mask_array.shape)
-    grid_points = np.stack((x.ravel(), y.ravel(), z.ravel()), axis=-1)
-
-    # Check which points are inside the convex hull
-    inside_hull = delaunay.find_simplex(grid_points) >= 0
-
-    # Map the results back into the 3D space
-    roi_mask_arr[
-        grid_points[inside_hull, 0],
-        grid_points[inside_hull, 1],
-        grid_points[inside_hull, 2],
-    ] = True
-
-    roi_mask = sitk.GetImageFromArray(roi_mask_arr.astype(np.uint8))
-    roi_mask.CopyInformation(label_mask)
+    convex_label_mask = get_convex_mask(label_mask)
 
     if dilate_radius:
-        roi_mask = sitk.BinaryDilate(roi_mask, dilate_radius)
+        convex_label_mask = sitk.BinaryDilate(convex_label_mask, dilate_radius)
 
-    return sitk.Cast(roi_mask, sitk.sitkFloat32)
+    return sitk.Cast(convex_label_mask, sitk.sitkFloat32)
+
+
+def get_convex_mask(mask: sitk.Image) -> sitk.Image:
+    """
+    Computes a convex mask from input
+
+    Uses the corners of the elements in the input masks as points to compute a convex hull.
+
+    Parameters
+    ----------
+    mask : sitk.Image
+        Input mask, any indices above zero is included
+
+    Returns
+    -------
+    sitk.Image
+        Convex masked
+    """
+
+    mask_arr = sitk.GetArrayViewFromImage(mask)
+
+    points = np.argwhere(mask_arr > 0)
+
+    offsets = np.array(list(np.ndindex(*(2,) * mask_arr.ndim))) - 0.5
+    corners = (points[:, None, :] + offsets).reshape(-1, mask_arr.ndim)
+    hull = ConvexHull(corners)
+    delaunay = Delaunay(corners[hull.vertices])
+
+    grid_points = np.indices(mask_arr.shape).reshape(mask_arr.ndim, -1).T
+    inside_hull = delaunay.find_simplex(grid_points) >= 0
+    convex_arr = inside_hull.reshape(mask_arr.shape)
+
+    convex_arr = convex_arr.astype(mask_arr.dtype)
+
+    convex_img = sitk.GetImageFromArray(convex_arr)
+    convex_img.CopyInformation(mask)
+
+    return convex_img
 
 
 def split_label_along_principal_axis(
