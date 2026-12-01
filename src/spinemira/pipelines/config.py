@@ -4,7 +4,8 @@ import inspect
 import os
 from pathlib import Path
 import sys
-from typing import Any, Callable
+from types import UnionType
+from typing import Any, Callable, Union, get_args, get_origin, get_type_hints
 import yaml
 
 from spinemira.core.logging import log_environment
@@ -39,7 +40,7 @@ def with_cli_config(
 
     def decorator(fn: Callable):
         signature = inspect.signature(fn)
-        hints = getattr(fn, "__annotations__", {}) or {}
+        hints = get_type_hints(fn)
 
         parser = argparse.ArgumentParser(description=fn.__doc__ or fn.__name__)
         parser.add_argument(
@@ -204,11 +205,21 @@ def _provided_keys(
     return keys
 
 
+def _unwrap_optional(t):
+    if get_origin(t) in (Union, UnionType):
+        members = get_args(t)
+        non_none = [member for member in members if member is not type(None)]
+        if len(non_none) == 1 and len(non_none) != len(members):
+            return non_none[0]
+    return t
+
+
 def _is_bool(t) -> bool:
-    return t is bool
+    return _unwrap_optional(t) is bool
 
 
 def _arg_type(t):
+    t = _unwrap_optional(t)
     if t in (str, int, float):
         return t
     if t is Path:

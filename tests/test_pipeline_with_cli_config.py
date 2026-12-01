@@ -69,3 +69,16 @@ class TestWithCliConfig(TestCase):
 
         foo = pipeline()
         self.assertEqual(foo, "foo foo")
+
+    def test_numeric_cli_arguments(self):
+        @with_cli_config()
+        def pipeline(x: int, y: int | None = None, z: float | None = None):
+            return x, y, z
+
+        x, y, z = pipeline(argv=["--x", "3", "--y", "2", "--z", "1.5"])
+        self.assertEqual((x, y, z), (3, 2, 1.5))
+        self.assertIs(type(y), int)
+        self.assertIs(type(z), float)
+        self.assertEqual(pipeline(argv=["--x", "3"]), (3, None, None))
+        with self.assertRaises(SystemExit):
+            pipeline(argv=["--x", "3", "--y", "invalid"])
