@@ -246,7 +246,9 @@ def calc_disc_metrics_dataset_workflow(
     )
 
     out_metrics = workflow.add(
-        resolve_derivative(derivative_folder=initialized_derivative.path)
+        resolve_derivative(
+            derivative_folder=initialized_derivative.path, extension="json"
+        )
         .split(original=images.files)
         .combine("original"),
         name="resolve_destination_paths",
