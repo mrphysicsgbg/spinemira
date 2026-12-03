@@ -1,0 +1,4 @@
+dataset_root: 'examples/spider_dataset/'
+label_map_query: '`pipeline` == "straightened" and `additional_suffixes` == "dseg"'
+canal_label: 100
+output_derivative_name: 'canal_metrics'

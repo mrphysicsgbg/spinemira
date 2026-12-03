@@ -28,6 +28,7 @@ dependencies = [
     "scikit-image>=0.26.0",
     "fileformats-extras>=0.18.0",
     "pyarrow>=25.0.1",
+    "ipympl>=0.10.0",
 ]
 
 [dependency-groups]
@@ -47,6 +48,7 @@ registration = [
 ]
 
 [project.scripts]
+spinemira-canal-metrics = "spinemira.workflows.metrics.canal.cli:main"
 spinemira-disc-metrics = "spinemira.workflows.metrics.discs.cli:main"
 spinemira-collect-metrics = "spinemira.workflows.metrics.collect.cli:main"
 spinemira-normalize-histogram = "spinemira.workflows.normalization.histogram.cli:main"
