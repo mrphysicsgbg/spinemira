@@ -9,7 +9,9 @@ from fileformats.core import FileSet
 from fileformats.generic import File
 from pydra.compose import python, workflow
 
+from spinemira.io.mids import Layout
 from spinemira.tasks.mids import (
+    _select_main_path,
     collect_entry_data,
     default_participants_file,
     find_indexed_derivative,
@@ -76,6 +78,39 @@ def combine_json_files(files: list[Json]) -> Csv:
     return Csv(output_file)
 
 
+@python.define(outputs=["file"])
+def index_after_dependencies(
+    dataset_root: Path, dependencies: list[FileSet], load_sidecars: bool = False
+) -> File:
+    """Index after all supplied derivative files have been published."""
+    layout = Layout(root=dataset_root, include_derivatives=True)
+    layout.index(load_sidecars=load_sidecars)
+    path = Path.cwd() / "index.feather"
+    layout.save_index(path=path)
+    return File(path)
+
+
+@python.define(outputs=["file"])
+def find_optional_derivative(
+    dataset_root: Path, file: FileSet, flt: str, mids_index: File, cache_key: str
+) -> FileSet | None:
+    """Find one associated derivative, or return None if it is absent."""
+    layout = Layout(root=dataset_root, include_derivatives=True)
+    layout.load_index(Path(mids_index))
+    matches = layout.find_derivative(
+        input_data=_select_main_path(file), flt=flt, return_type="dataframe"
+    )
+    assert isinstance(matches, pd.DataFrame)
+    groups = layout.get_main_files_with_sidecars(matches)
+    return FileSet(groups[0]) if groups else None
+
+
+@python.define(outputs=["keys"])
+def raw_cache_keys(files: list[FileSet]) -> list[str]:
+    """Preserve path identity when input files have identical contents."""
+    return [str(_select_main_path(file)) for file in files]
+
+
 @workflow.define(outputs=["json"])
 def process_single_entry(
     dataset_root: Path,
@@ -84,6 +119,8 @@ def process_single_entry(
     derivative_queries: dict[str, str],
     columns: dict[str, str],
     mids_index: File,
+    raw_key: str | None = None,
+    allow_missing: bool = False,
 ) -> Json:
     """
     Process a single raw entry to collect metrics based on the provided column definitions.
@@ -113,21 +150,39 @@ def process_single_entry(
         JSON file containing the collected metrics for the processed entry.
     """
 
+    raw_key = raw_key or str(_select_main_path(raw))
     participant_data = workflow.add(
-        get_associated_participant_data(file=raw, participants_file=participants),
+        get_associated_participant_data(
+            file=raw, participants_file=participants, cache_key=raw_key
+        ),
         name="get_associated_participant_data",
     )
 
     derivative_queries_lst = [query for _, query in derivative_queries.items()]
     derivative_names_lst = [name for name, _ in derivative_queries.items()]
 
-    derivatives = workflow.add(
-        find_indexed_derivative(
-            dataset_root=dataset_root, file=raw, mids_index=mids_index
+    if allow_missing:
+        derivatives = workflow.add(
+            find_optional_derivative(
+                dataset_root=dataset_root,
+                file=raw,
+                mids_index=mids_index,
+                cache_key=raw_key,
+            )
+            .split(flt=derivative_queries_lst)
+            .combine("flt")
         )
-        .split(flt=derivative_queries_lst)
-        .combine("flt")
-    )
+    else:
+        derivatives = workflow.add(
+            find_indexed_derivative(
+                dataset_root=dataset_root,
+                file=raw,
+                mids_index=mids_index,
+                cache_key=raw_key,
+            )
+            .split(flt=derivative_queries_lst)
+            .combine("flt")
+        )
 
     collected = workflow.add(
         collect_entry_data(
@@ -136,6 +191,7 @@ def process_single_entry(
             derivative_names=derivative_names_lst,
             participant_data=participant_data.file,
             columns=columns,
+            cache_key=raw_key,
         )
     )
 
@@ -151,6 +207,8 @@ def collect_metrics_workflow(
     output_file: Path,
     load_sidecars: bool = False,
     overwrite: bool = False,
+    dependencies: list[FileSet] | None = None,
+    allow_missing: bool = False,
 ) -> Csv:
     """
     Create a workflow for collecting metrics from a MIDS dataset.
@@ -176,6 +234,10 @@ def collect_metrics_workflow(
         Whether to load sidecar files when indexing the dataset, by default False.
     overwrite : bool, optional
         Whether to overwrite existing output files, by default False.
+    dependencies : list[FileSet] or None, optional
+        Published outputs that must be ready before indexing the dataset.
+    allow_missing : bool, optional
+        Leave missing derivative fields empty instead of failing.
 
     Returns
     -------
@@ -187,14 +249,24 @@ def collect_metrics_workflow(
         logger.info("Output file exists. Pass `overwrite` to overwrite it.")
         return Csv(output_file)
 
-    mids_index = workflow.add(
-        index(
-            dataset_root=dataset_root,
-            include_derivative=True,
-            load_sidecars=load_sidecars,
-        ),
-        name="mids_index",
-    )
+    if dependencies is None:
+        mids_index = workflow.add(
+            index(
+                dataset_root=dataset_root,
+                include_derivative=True,
+                load_sidecars=load_sidecars,
+            ),
+            name="mids_index",
+        )
+    else:
+        mids_index = workflow.add(
+            index_after_dependencies(
+                dataset_root=dataset_root,
+                dependencies=dependencies,
+                load_sidecars=load_sidecars,
+            ),
+            name="mids_index",
+        )
 
     # Resolve subject metadata from participants.tsv
     participants = workflow.add(default_participants_file(dataset_root=dataset_root))
@@ -209,6 +281,8 @@ def collect_metrics_workflow(
         name="query_raw",
     )
 
+    raw_keys = workflow.add(raw_cache_keys(files=raw.files), name="raw_cache_keys")
+
     # Process a single raw entry
     processed_single_entry = workflow.add(
         process_single_entry(
@@ -217,8 +291,9 @@ def collect_metrics_workflow(
             derivative_queries=derivative_queries,
             columns=columns,
             mids_index=mids_index.file,
+            allow_missing=allow_missing,
         )
-        .split(raw=raw.files)
+        .split(("raw", "raw_key"), raw=raw.files, raw_key=raw_keys.keys)
         .combine("raw"),
         name="process_entries",
     )
