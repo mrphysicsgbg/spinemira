@@ -11,7 +11,7 @@ from spinemira.core.morphology import straightening
 @python.define(outputs=["label_map", "additional_images"])
 def straighten(
     label_map: NiftiGz,
-    label: int | None = None,
+    label: int | list[int] | None = None,
     smoothing_mm: float | tuple[float, float, float] | None = None,
     centerline_smoothing_mm: float = 5.0,
     additional_images: list[NiftiGz] | None = None,
@@ -27,8 +27,8 @@ def straighten(
     label_map : NiftiGz
         Segmentation containing the canal and, when level mapping is requested,
         the specified disc labels. It is loaded in LPS orientation.
-    label : int or None, optional
-        Canal label used to calculate the centerline. None selects all nonzero
+    label : int, list of int, or None, optional
+        Canal labels used to calculate the centerline. None selects all nonzero
         voxels.
     smoothing_mm : float, tuple of float, or None, optional
         Gaussian mask smoothing in millimeters, in x, y, z order. None uses half
@@ -127,7 +127,7 @@ def make_straighten_task(*input_names: str) -> python.Task:
     )
     def named_straighten(
         label_map: NiftiGz,
-        label: int | None = None,
+        label: int | list[int] | None = None,
         smoothing_mm: float | tuple[float, float, float] | None = None,
         centerline_smoothing_mm: float = 5.0,
         additional_interpolation_orders: list[int] | None = None,
@@ -156,7 +156,7 @@ def make_straighten_task(*input_names: str) -> python.Task:
 
 def _straighten(
     label_map: NiftiGz,
-    label: int | None,
+    label: int | list[int] | None,
     smoothing_mm: float | tuple[float, float, float] | None,
     centerline_smoothing_mm: float,
     additional_images: list[NiftiGz] | None,
