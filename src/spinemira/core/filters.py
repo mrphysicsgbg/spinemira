@@ -252,12 +252,15 @@ def winsorize(
     return image_filtered
 
 
-def merge_label_maps(label_maps: list[sitk.Image]) -> sitk.Image:
-    """Merge label maps, giving earlier nonzero labels priority.
+def merge_label_maps(
+    label_maps: list[sitk.Image], prefer_later: bool = False
+) -> sitk.Image:
+    """Merge label maps, giving earlier nonzero labels priority by default.
 
     The first image defines the output geometry. Images with different geometry
     are resampled onto its grid using nearest-neighbor interpolation. Labels
-    and the output are represented as unsigned 16-bit integers.
+    and the output are represented as unsigned 16-bit integers. Set
+    ``prefer_later`` to give later maps priority at overlaps.
 
     Raises
     ------
@@ -279,7 +282,10 @@ def merge_label_maps(label_maps: list[sitk.Image]) -> sitk.Image:
                 0,
                 sitk.sitkUInt16,
             )
-        merged = merged + sitk.Mask(label_map, merged == 0)
+        if prefer_later:
+            merged = label_map + sitk.Mask(merged, label_map == 0)
+        else:
+            merged = merged + sitk.Mask(label_map, merged == 0)
 
     return merged
 
