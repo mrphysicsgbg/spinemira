@@ -1,0 +1,128 @@
+dataset_root: ./examples/spider_dataset
+image_query: '`source` == "raw"'
+segmentation:
+  totalspineseg_data_dir: ./totalspineseg-data
+  totalspineseg_canal_label: 2
+  totalspineseg_canal_labels: [1, 2]
+
+normalization:
+  # Optional references select histogram matching for the corresponding weight.
+  # references:
+  #   T1w:
+  #     image: /path/to/straightened_reference_T1w.nii.gz
+  #     label_map: /path/to/straightened_reference_T1w_dseg.nii.gz
+  #   T2w:
+  #     image: /path/to/straightened_reference_T2w.nii.gz
+  #     label_map: /path/to/straightened_reference_T2w_dseg.nii.gz
+  segmentation_label_intervals:
+    - [2, 2]
+    - [11, 45]
+    - [63, 100]
+  scale:
+    nbins: 1024
+    rescale_to_positive: false
+  histogram:
+    background_rel_weight: 0.1
+    num_bins: 512
+
+disc_labels:
+  DISC_C2_C3:
+    label: 63
+    z_coordinate: 440.0
+  DISC_C3_C4:
+    label: 64
+    z_coordinate: 420.0
+  DISC_C4_C5:
+    label: 65
+    z_coordinate: 400.0
+  DISC_C5_C6:
+    label: 66
+    z_coordinate: 380.0
+  DISC_C6_C7:
+    label: 67
+    z_coordinate: 360.0
+  DISC_C7_T1:
+    label: 71
+    z_coordinate: 340.0
+  DISC_T1_T2:
+    label: 72
+    z_coordinate: 320.0
+  DISC_T2_T3:
+    label: 73
+    z_coordinate: 300.0
+  DISC_T3_T4:
+    label: 74
+    z_coordinate: 280.0
+  DISC_T4_T5:
+    label: 75
+    z_coordinate: 260.0
+  DISC_T5_T6:
+    label: 76
+    z_coordinate: 240.0
+  DISC_T6_T7:
+    label: 77
+    z_coordinate: 220.0
+  DISC_T7_T8:
+    label: 78
+    z_coordinate: 200.0
+  DISC_T8_T9:
+    label: 79
+    z_coordinate: 180.0
+  DISC_T9_T10:
+    label: 80
+    z_coordinate: 160.0
+  DISC_T10_T11:
+    label: 81
+    z_coordinate: 140.0
+  DISC_T11_T12:
+    label: 82
+    z_coordinate: 120.0
+  DISC_T12_L1:
+    label: 91
+    z_coordinate: 100.0
+  DISC_L1_L2:
+    label: 92
+    z_coordinate: 80.0
+  DISC_L2_L3:
+    label: 93
+    z_coordinate: 60.0
+  DISC_L3_L4:
+    label: 94
+    z_coordinate: 40.0
+  DISC_L4_L5:
+    label: 95
+    z_coordinate: 20.0
+  DISC_L5_S:
+    label: 100
+    z_coordinate: 0.0
+straightening:
+  smoothing_mm: null
+  additional_interpolation_orders: null
+  centerline_smoothing_mm: 5.0
+  level_smoothing_mm: 10.0
+  segmentation_interpolation_order: 0
+disc_metrics:
+  calc_signal_profile: true
+  calc_delta_mu: true
+  n_parts: 5
+  split_direction:
+  - 0
+  - 1
+  - 0
+  split_plane_normal:
+  - -1
+  - 0
+  - 0
+  max_plane_distance: 5
+# Collection is independent of image_query and includes all raw images by default.
+collect_metrics:
+  raw_query: '`source` == "raw"'
+  derivative_queries:
+    disc_metrics: '`pipeline` == "disc_metrics"'
+    canal_metrics: '`pipeline` == "canal_metrics"'
+  columns:
+    participant_id: /raw/entities/participant_id
+    weight: /raw/entities/suffix
+    canal_area: /canal_metrics/sidecar/area
+    canal_z_position: /canal_metrics/sidecar/z_position
+    disc_delta_mu: /disc_metrics/sidecar/delta_mu
