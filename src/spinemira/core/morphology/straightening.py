@@ -190,7 +190,7 @@ def straighten_coord(
 
 def straighten(
     label_map: sitk.Image,
-    label: int | None = None,
+    label: int | list[int] | None = None,
     smoothing_mm: float | tuple[float, float, float] | None = None,
     centerline_smoothing_mm: float = 5.0,
     additional_images: list[sitk.Image] | None = None,
@@ -206,8 +206,8 @@ def straighten(
     label_map : sitk.Image
         Scalar 3D segmentation oriented to LPS. It must contain the canal
         and, when level mapping is requested, the specified disc labels.
-    label : int or None, optional
-        Canal label used to calculate the centerline. None selects all nonzero voxels.
+    label : int, list of int, or None, optional
+        Canal labels used to calculate the centerline. None selects all nonzero voxels.
     smoothing_mm : float, tuple of float, or None, optional
         Gaussian mask smoothing in millimeters, in x, y, z order. None uses half the voxel spacing.
     centerline_smoothing_mm : float, optional
@@ -604,7 +604,7 @@ def _spinal_level_positions(
 
 def _centerline_geometry(
     label_map: sitk.Image,
-    label: int | None = None,
+    label: int | list[int] | None = None,
     smoothing_mm: float | tuple[float, float, float] | None = None,
     centerline_smoothing_mm: float = 5.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -614,8 +614,8 @@ def _centerline_geometry(
     ----------
     label_map : sitk.Image
         Scalar 3D segmentation oriented to LPS.
-    label : int or None, optional
-        Canal label. If None, all nonzero voxels are selected.
+    label : int, list of int, or None, optional
+        Canal labels. If None, all nonzero voxels are selected.
     smoothing_mm : float, tuple of float, or None, optional
         Gaussian mask smoothing in millimeters, in image x, y, z order.
         None uses half the voxel spacing.
@@ -648,7 +648,7 @@ def _centerline_geometry(
 
 def _prepare_centerline_mask(
     label_map: sitk.Image,
-    label: int | None,
+    label: int | list[int] | None,
     smoothing_mm: float | tuple[float, float, float] | None,
     centerline_smoothing_mm: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -658,8 +658,8 @@ def _prepare_centerline_mask(
     ----------
     label_map : sitk.Image
         Scalar 3D segmentation oriented to LPS.
-    label : int or None
-        Selected label, or None to select all nonzero voxels.
+    label : int, list of int, or None
+        Selected labels, or None to select all nonzero voxels.
     smoothing_mm : float, tuple of float, or None
         Gaussian mask smoothing in image x, y, z millimeters. None uses half
         the voxel spacing.
@@ -689,7 +689,7 @@ def _prepare_centerline_mask(
         raise ValueError("label_map must be LPS oriented")
 
     array = sitk.GetArrayFromImage(label_map)
-    mask = array == label if label is not None else array > 0
+    mask = np.isin(array, label) if label is not None else array > 0
 
     if not np.any(mask):
         raise ValueError("selected segmentation is empty")

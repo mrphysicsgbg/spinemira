@@ -34,7 +34,7 @@ def _attach_straightening_sidecar(image: NiftiGz, parameters: dict) -> NiftiGzX:
 def straighten_image_workflow(
     image: NiftiGz,
     label_map: NiftiGz,
-    spinal_canal_label: int | None,
+    spinal_canal_label: int | list[int] | None,
     output_image_path: Path,
     output_label_map_path: Path,
     overwrite: bool = False,
@@ -53,8 +53,8 @@ def straighten_image_workflow(
         Image to straighten, in the same physical space as the label map.
     label_map : NiftiGz
         Segmentation containing the canal and, for level mapping, disc labels.
-    spinal_canal_label : int or None
-        Canal label used to calculate the centerline. None selects all nonzero
+    spinal_canal_label : int, list of int, or None
+        Canal labels used to calculate the centerline. None selects all nonzero
         voxels.
     output_image_path : pathlib.Path
         Destination for the straightened image.
@@ -95,23 +95,17 @@ def straighten_image_workflow(
     label_sidecar = output_label_map_path.with_name(
         get_stem(output_label_map_path) + ".json"
     )
-    if (
-        all(
-            path.exists()
-            for path in (
-                output_image_path,
-                image_sidecar,
-                output_label_map_path,
-                label_sidecar,
-            )
-        )
-        and not overwrite
-    ):
-        logger.info(
-            f"Outputs exists {output_image_path} and {output_label_map_path}, Reusing."
-        )
-        return NiftiGzX(output_image_path, image_sidecar), NiftiGzX(
-            output_label_map_path, label_sidecar
+
+    required_paths = [
+        output_image_path,
+        image_sidecar,
+        output_label_map_path,
+        label_sidecar,
+    ]
+    if not overwrite and all(path.exists() for path in required_paths):
+        return (
+            NiftiGzX(output_image_path, image_sidecar),
+            NiftiGzX(output_label_map_path, label_sidecar),
         )
 
     logger.info(f"Processing image {image} and label map {label_map}")
@@ -176,7 +170,7 @@ def straighten_dataset_workflow(
     output_derivative_name: str = "straightened",
     overwrite: bool = False,
     load_sidecars: bool = False,
-    spinal_canal_label: int | None = None,
+    spinal_canal_label: int | list[int] | None = None,
     smoothing_mm: float | tuple[float, float, float] | None = None,
     centerline_smoothing_mm: float = 5.0,
     additional_interpolation_orders: list[int] | None = None,
@@ -200,8 +194,8 @@ def straighten_dataset_workflow(
         Whether to overwrite existing outputs. Defaults to False.
     load_sidecars : bool, optional
         Whether to load sidecars when indexing the dataset. Defaults to False.
-    spinal_canal_label : int or None, optional
-        Canal label used to calculate the centerline. None selects all nonzero
+    spinal_canal_label : int, list of int, or None, optional
+        Canal labels used to calculate the centerline. None selects all nonzero
         voxels.
     smoothing_mm : float, tuple of float, or None, optional
         Gaussian mask smoothing in millimeters, in x, y, z order. None uses
