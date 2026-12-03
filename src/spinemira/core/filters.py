@@ -305,7 +305,7 @@ def filter_label_map(label_map: sitk.Image, labels: set[int]) -> sitk.Image:
 
     for label in labels:
         binary = sitk.BinaryThreshold(label_map, label, label, label, 0)
-        filtered = sitk.Add(filtered, binary)
+        filtered = sitk.Add(filtered, sitk.Cast(binary, filtered.GetPixelID()))
 
     return filtered
 
