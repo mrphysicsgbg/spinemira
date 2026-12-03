@@ -45,6 +45,7 @@ spinemira/
 ├── workflows/               # Pre-built Pydra workflows
 │   ├── demo/                # Demo/example workflow
 │   ├── metrics/             # Metric calculation workflows
+│   │   ├── canal/           # Canal metrics workflows
 │   │   ├── collect/         # Collect data from dataset into a CSV
 │   │   └── discs/           # Disc metrics workflows
 │   ├── normalization/       # Image normalization workflows
@@ -66,6 +67,7 @@ spinemira provides the following command-line scripts that can be executed as mo
 | Command                          | Description                                      |
 |----------------------------------|--------------------------------------------------|
 | `spinemira-disc-metrics`         | Run the disc analysis workflow                   |
+| `spinemira-canal-metrics`        | Calculate and plot spinal canal metrics          |
 | `spinemira-collect-metrics`      | Run the collect metrics workflow                 |
 | `spinemira-normalize-histogram`  | Run the normalize by histogram workflow          |
 | `spinemira-normalize-scale`      | Run the normalize by scaling workflow            |
@@ -112,6 +114,9 @@ python -m spinemira.workflows.totalspineseg
 
 # Disc metrics calculation
 python -m spinemira.workflows.metrics.discs
+
+# Spinal canal metrics calculation
+python -m spinemira.workflows.metrics.canal
 
 # Histogram matching normalization
 python -m spinemira.workflows.normalization.histogram
@@ -173,6 +178,10 @@ All CLI scripts support the following Pydra execution options:
 
 8. **[Straighten](./src/spinemira/workflows/straighten/README.md)** (`spinemira.workflows.straighten`)
    - Straightens spines based on segmentation of the spinal canal
+
+9. **[Spinal Canal Metrics](./src/spinemira/workflows/metrics/canal/README.md)** (`spinemira.workflows.metrics.canal`)
+   - Calculates cross-sectional area, convex area, solidity, widths, and eccentricity from straightened canal segmentations
+   - Supports plotting metrics from an output JSON file with `spinemira-canal-metrics --plot /path/to/metrics.json`; add `--plot-output /path/to/plot.png` to save the figure
 
 ### Legacy and In-Development
 
