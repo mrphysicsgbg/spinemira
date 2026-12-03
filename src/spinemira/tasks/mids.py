@@ -168,6 +168,7 @@ def find_indexed_derivative(
     flt: str | dict[str, str] | None = None,
     load_sidecars: bool = False,
     mids_index: File | None = None,
+    cache_key: str | None = None,
 ) -> FileSet:
     """
     Find indexed derivative for file.
@@ -185,6 +186,8 @@ def find_indexed_derivative(
         Whether to load sidecar files (metadata files) when indexing, by default False.
     mids_index : File | None, optional
         MIDS index. If unspecified, the layout will be indexed automatically.
+    cache_key : str | None, optional
+        Optional, no-op entry to ensure Pydra generate a unique cache when inputs seem to be the same
 
     Return
     ------
@@ -369,6 +372,7 @@ def get_associated_participant_data(
     file: FileSet,
     dataset_root: str | Path | None = None,
     participants_file: File | None = None,
+    cache_key: str | None = None,
 ) -> Json:
     """
     Get associated participant data for an entry as JSON.
@@ -413,7 +417,7 @@ def get_associated_participant_data(
             participants_df["participant_id"] == entities["participant_id"]
         ]
         if len(participant_df) == 1:
-            participant_data = participant_df.squeeze().to_dict()
+            participant_data = participant_df.iloc[0].to_dict()
 
     output_json_path = Path.cwd() / "participant.json"
 
@@ -445,10 +449,11 @@ def default_participants_file(dataset_root: Path) -> File:
 @python.define(outputs=["json"])
 def collect_entry_data(
     raw: FileSet,
-    derivative_files: list[FileSet],
+    derivative_files: list[FileSet | None],
     derivative_names: list[str],
     participant_data: Json,
     columns: dict[str, str],
+    cache_key: str | None = None,
 ) -> Json:
     """
     Collect data from raw, derivative, and participant files based on specified column definitions.
@@ -494,6 +499,8 @@ def collect_entry_data(
 
     # Load from each derivative
     for name, derivative_file_set in zip(derivative_names, derivative_files):
+        if derivative_file_set is None:
+            continue
         # Extract entities
         data[name]["entities"] = extract_entities_from_path(
             _select_main_path(derivative_file_set)
