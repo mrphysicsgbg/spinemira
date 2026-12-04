@@ -8,6 +8,8 @@ from fileformats.application import Json
 from fileformats.core import FileSet
 from fileformats.medimage import NiftiGz
 from pydra.compose import python, workflow
+import SimpleITK as sitk
+import numpy as np
 
 import spinemira
 from spinemira.core.segmentation.labels import TotalSpineSegLabels
@@ -19,6 +21,9 @@ from spinemira.tasks.mids import (
     _select_main_path,
 )
 from spinemira.workflows.straighten.workflow import straighten_image_workflow
+from spinemira.workflows.segmentation.sct_canal.workflow import (
+    segment_image_workflow as segment_canal_workflow,
+)
 from spinemira.workflows.segmentation.totalspineseg.workflow import (
     totalspineseg_workflow,
 )
@@ -37,10 +42,7 @@ from spinemira.workflows.metrics.canal.workflow import (
 from spinemira.workflows.metrics.collect.workflow import collect_metrics_workflow
 
 SCALE_NORMALIZATION_LABEL = TotalSpineSegLabels.SPINAL_CANAL.value
-CENTERLINE_AND_CANAL_METRICS_LABELS = [
-    TotalSpineSegLabels.SPINAL_CORD.value,
-    TotalSpineSegLabels.SPINAL_CANAL.value,
-]
+CENTERLINE_AND_CANAL_METRICS_LABELS = TotalSpineSegLabels.SPINAL_CANAL.value
 
 # Ordered from superior to inferior; L5–S1 is the zero coordinate.
 DISC_LABELS = {
@@ -102,6 +104,7 @@ def image_input_paths(images: list[FileSet]) -> list[Path]:
 @python.define(
     outputs=[
         "spine",
+        "canal_seg",
         "straight_image",
         "straight_seg",
         "normalized",
@@ -115,6 +118,7 @@ def output_paths(
     images: list[FileSet],
     weights: list[str],
     spine_dir: Path,
+    canal_dir: Path,
     straight_dir: Path,
     normalized_dir: Path,
     scale_normalized_dir: Path,
@@ -149,6 +153,7 @@ def output_paths(
 
     return (
         dest(spine_dir, "dseg"),
+        dest(canal_dir, "dseg"),
         dest(straight_dir),
         dest(straight_dir, "dseg"),
         [
@@ -183,6 +188,40 @@ def metric_dependencies(disc: list[Json], canal: list[Json]) -> list[FileSet]:
     return [*disc, *canal]
 
 
+@python.define(outputs=["label_map"])
+def replace_canal_labels(spine: NiftiGz, canal: NiftiGz) -> NiftiGz:
+    """Replace TotalSpineSeg cord and canal with the binary SCT canal mask."""
+    spine_image = sitk.ReadImage(str(spine.fspath))
+    canal_image = sitk.ReadImage(str(canal.fspath))
+    if not canal_image.IsSameImageGeometryAs(spine_image):
+        canal_image = sitk.Resample(
+            canal_image,
+            spine_image,
+            sitk.Transform(),
+            sitk.sitkNearestNeighbor,
+            0,
+            canal_image.GetPixelID(),
+        )
+    values = sitk.GetArrayFromImage(spine_image)
+    values[
+        np.isin(
+            values,
+            [
+                TotalSpineSegLabels.SPINAL_CORD.value,
+                TotalSpineSegLabels.SPINAL_CANAL.value,
+            ],
+        )
+    ] = 0
+    values[sitk.GetArrayViewFromImage(canal_image) != 0] = (
+        TotalSpineSegLabels.SPINAL_CANAL.value
+    )
+    result = sitk.GetImageFromArray(values)
+    result.CopyInformation(spine_image)
+    path = Path.cwd() / "combined_segmentation.nii.gz"
+    sitk.WriteImage(result, str(path))
+    return NiftiGz(path)
+
+
 @workflow.define(
     outputs=[
         "disc",
@@ -207,9 +246,11 @@ def complete_single_image_workflow(
     straightening_options: dict,
     histogram_options: dict,
     disc_metrics_options: dict,
+    canal_seg_path: Path,
     scale_options: dict | None = None,
     device: str = "cpu",
     totalspineseg_executable: str = "totalspineseg",
+    sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
 ):
     """Compose the processing workflows for one image."""
@@ -224,6 +265,19 @@ def complete_single_image_workflow(
         ),
         name="totalspineseg",
     )
+    canal_seg = workflow.add(
+        segment_canal_workflow(
+            image=image,
+            output_label_map=canal_seg_path,
+            executable=sct_deepseg_executable,
+            overwrite=overwrite,
+        ),
+        name="sct_canal",
+    )
+    combined = workflow.add(
+        replace_canal_labels(spine=spine.label_map, canal=canal_seg.label_map),
+        name="replace_canal_labels",
+    )
     straightening_options = dict(straightening_options)
     level_coordinates = disc_level_coordinates(
         straightening_options.pop("disc_spacing_mm", None)
@@ -231,7 +285,7 @@ def complete_single_image_workflow(
     straight = workflow.add(
         straighten_image_workflow(
             image=image,
-            label_map=spine.label_map,
+            label_map=combined.label_map,
             spinal_canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
             level_coordinates={
                 DISC_LABELS[name]: z for name, z in level_coordinates.items()
@@ -341,6 +395,7 @@ def complete_dataset_workflow(
     collection_derivative_queries: dict[str, str] | None = None,
     device: str = "cpu",
     totalspineseg_executable: str = "totalspineseg",
+    sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
 ):
     """Run all processing and collection as one connected Pydra graph."""
@@ -365,6 +420,7 @@ def complete_dataset_workflow(
         )
 
     spine_dir = initialize("totalspineseg")
+    canal_dir = initialize("sct_canal_t2")
     straight_dir = initialize("straightened")
     normalized_dir = initialize("histogram_normalized")
     scale_normalized_dir = initialize("scale_normalized")
@@ -383,6 +439,7 @@ def complete_dataset_workflow(
             images=images.files,
             weights=weights.weight,
             spine_dir=spine_dir.path,
+            canal_dir=canal_dir.path,
             straight_dir=straight_dir.path,
             normalized_dir=normalized_dir.path,
             scale_normalized_dir=scale_normalized_dir.path,
@@ -402,6 +459,7 @@ def complete_dataset_workflow(
             disc_metrics_options=disc_metrics_options,
             device=device,
             totalspineseg_executable=totalspineseg_executable,
+            sct_deepseg_executable=sct_deepseg_executable,
             overwrite=overwrite,
         )
         .split(
@@ -410,6 +468,7 @@ def complete_dataset_workflow(
                 "reference_image",
                 "reference_label_map",
                 "spine_path",
+                "canal_seg_path",
                 "straight_image_path",
                 "straight_seg_path",
                 "normalized_path",
@@ -420,6 +479,7 @@ def complete_dataset_workflow(
             reference_image=paths.reference_images,
             reference_label_map=paths.reference_label_maps,
             spine_path=paths.spine,
+            canal_seg_path=paths.canal_seg,
             straight_image_path=paths.straight_image,
             straight_seg_path=paths.straight_seg,
             normalized_path=paths.normalized,

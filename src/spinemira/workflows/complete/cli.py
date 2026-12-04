@@ -26,6 +26,7 @@ def run(
     output_directory: Path | None = None,
     device: str | None = None,
     totalspineseg_executable: str | None = None,
+    sct_deepseg_executable: str | None = None,
     totalspineseg_data_dir: Path | None = None,
     overwrite: bool = False,
     worker: str = "debug",
@@ -52,6 +53,7 @@ def run(
                 "totalspineseg_data_dir",
                 "device",
                 "totalspineseg_executable",
+                "sct_deepseg_executable",
             },
         ),
         (
@@ -95,6 +97,9 @@ def run(
     totalspineseg_executable = totalspineseg_executable or segmentation.get(
         "totalspineseg_executable", "totalspineseg"
     )
+    sct_deepseg_executable = sct_deepseg_executable or segmentation.get(
+        "sct_deepseg_executable", "sct_deepseg"
+    )
     common = dict(
         totalspineseg_data_dir=Path(data_dir).resolve(),
         references=references,
@@ -105,6 +110,7 @@ def run(
         disc_metrics_options=disc_metrics_options,
         device=device,
         totalspineseg_executable=totalspineseg_executable,
+        sct_deepseg_executable=sct_deepseg_executable,
         overwrite=overwrite,
     )
     if image is not None:
@@ -137,6 +143,7 @@ def run(
         wf = complete_single_image_workflow(
             image=FileSet(files),
             spine_path=destination("totalspineseg_dseg"),
+            canal_seg_path=destination("sct_canal_dseg"),
             straight_image_path=destination("straightened"),
             straight_seg_path=destination("straightened_dseg"),
             normalized_path=destination(
@@ -158,6 +165,7 @@ def run(
             disc_metrics_options=disc_metrics_options,
             device=device,
             totalspineseg_executable=totalspineseg_executable,
+            sct_deepseg_executable=sct_deepseg_executable,
             overwrite=overwrite,
         )
     else:
