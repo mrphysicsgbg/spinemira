@@ -51,6 +51,7 @@ def run_calculate_canal_metrics_dataset_workflow(
     worker: str = "debug",
     plot: str | None = None,
     plot_output: Path | None = None,
+    plot_relative: bool | None = None,
     level_coordinates: dict[str, float] | None = None,
 ):
     """Calculate canal metrics, or plot a metrics JSON file with --plot.
@@ -81,7 +82,9 @@ def run_calculate_canal_metrics_dataset_workflow(
             fig, _ = plot_spinal_canal_metrics(metrics_list[0])
         else:
             fig, _ = plot_spinal_canal_metric_differences(
-                metrics_list, labels=_comparison_labels(paths)
+                metrics_list,
+                labels=_comparison_labels(paths),
+                plot_relative=plot_relative,
             )
         if plot_output is not None:
             fig.savefig(plot_output)
