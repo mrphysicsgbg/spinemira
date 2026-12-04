@@ -70,7 +70,7 @@ DISC_LABELS = {
 }
 
 
-def disc_level_coordinates(spacing_mm: float) -> dict[int, float]:
+def disc_level_coordinates(spacing_mm: float) -> dict[str, float]:
     """Generate physical disc coordinates from the configured spacing."""
     if (
         isinstance(spacing_mm, bool)
@@ -82,8 +82,8 @@ def disc_level_coordinates(spacing_mm: float) -> dict[int, float]:
             "straightening.disc_spacing_mm must be a positive finite number"
         )
     return {
-        label: index * spacing_mm
-        for index, label in enumerate(reversed(list(DISC_LABELS.values())))
+        name: index * spacing_mm
+        for index, name in enumerate(reversed(list(DISC_LABELS)))
     }
 
 
@@ -233,7 +233,9 @@ def complete_single_image_workflow(
             image=image,
             label_map=spine.label_map,
             spinal_canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
-            level_coordinates=level_coordinates,
+            level_coordinates={
+                DISC_LABELS[name]: z for name, z in level_coordinates.items()
+            },
             **straightening_options,
             output_image_path=straight_image_path,
             output_label_map_path=straight_seg_path,
@@ -300,6 +302,7 @@ def complete_single_image_workflow(
             label_map=straight.label_map,
             output_json=canal_metrics_path,
             canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
+            level_coordinates=level_coordinates,
             overwrite=overwrite,
         ),
         name="canal_metrics",

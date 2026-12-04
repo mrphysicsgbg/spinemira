@@ -33,7 +33,8 @@ def plot_spinal_canal_metrics(
     ----------
     metrics : SpinalCanalMetrics
         Measurements returned by the spinal canal metrics calculation. All
-        measurement lists must have the same length as ``z_position``.
+        measurement lists must have the same length as ``z_position``. Optional
+        ``level_coordinates`` maps disc names to physical z coordinates.
     figsize : tuple[float, float], optional
         Figure size in inches.
 
@@ -71,6 +72,25 @@ def plot_spinal_canal_metrics(
     width_ax.set_ylabel("Width (mm)")
     width_ax.set_xlabel("Physical z position (mm)")
 
+    levels = metrics.get("level_coordinates") or {}
+    if levels and len(positions):
+        lower, upper = min(positions), max(positions)
+        visible_levels = sorted(
+            (
+                (coordinate, name)
+                for name, coordinate in levels.items()
+                if lower <= coordinate <= upper
+            ),
+            key=lambda level: level[0],
+        )
+        if visible_levels:
+            width_ax.set_xticks([coordinate for coordinate, _ in visible_levels])
+            width_ax.set_xticklabels(
+                [name for _, name in visible_levels],
+                rotation=45,
+                ha="right",
+            )
+
     fig.tight_layout()
 
     return fig, (area_ax, shape_ax, width_ax)
@@ -82,10 +102,12 @@ def calc_canal_metrics_single_image_workflow(
     output_json: Path,
     canal_label: int | list[int] | None = None,
     overwrite: bool = False,
+    level_coordinates: dict[str, float] | None = None,
 ) -> Json:
     """Calculate and publish spinal canal metrics for one segmentation.
 
     canal_label selects one or more labels; None includes all nonzero voxels.
+    level_coordinates maps disc names to physical z coordinates in millimeters.
     An existing output is reused unless overwrite is True.
     """
     if output_json.exists() and not overwrite:
@@ -93,7 +115,11 @@ def calc_canal_metrics_single_image_workflow(
         return Json(output_json)
 
     metrics = workflow.add(
-        calc_spinal_canal_metrics(label_map=label_map, canal_label=canal_label),
+        calc_spinal_canal_metrics(
+            label_map=label_map,
+            canal_label=canal_label,
+            level_coordinates=level_coordinates,
+        ),
         name="calc_spinal_canal_metrics",
     )
     published = workflow.add(
@@ -111,12 +137,14 @@ def calc_canal_metrics_dataset_workflow(
     canal_label: int | list[int] | None = None,
     load_sidecars: bool = False,
     overwrite: bool = False,
+    level_coordinates: dict[str, float] | None = None,
 ) -> list[Json]:
     """Calculate canal metrics for segmentations matching a MIDS query.
 
     The resulting JSON files are saved in the named derivative directory, with
     paths corresponding to the selected segmentations. Set canal_label to select
     one or more labels; otherwise all nonzero voxels are used.
+    level_coordinates maps disc names to physical z coordinates in millimeters.
     """
     mids_index = workflow.add(
         index(
@@ -149,7 +177,9 @@ def calc_canal_metrics_dataset_workflow(
     )
     metrics = workflow.add(
         calc_canal_metrics_single_image_workflow(
-            canal_label=canal_label, overwrite=overwrite
+            canal_label=canal_label,
+            overwrite=overwrite,
+            level_coordinates=level_coordinates,
         )
         .split(
             ("label_map", "output_json"),
