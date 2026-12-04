@@ -10,14 +10,12 @@ from spinemira.io.mids import extract_entities_from_path, get_stem
 from spinemira.workflows.complete.workflow import (
     complete_dataset_workflow,
     complete_single_image_workflow,
-    parse_disc_labels,
 )
 
 
 @with_cli_config()
 def run(
     segmentation: dict,
-    disc_labels: dict[str, dict[str, int | float]],
     straightening: dict,
     normalization: dict,
     disc_metrics: dict,
@@ -52,8 +50,6 @@ def run(
             segmentation,
             {
                 "totalspineseg_data_dir",
-                "totalspineseg_canal_label",
-                "totalspineseg_canal_labels",
                 "device",
                 "totalspineseg_executable",
             },
@@ -87,23 +83,6 @@ def run(
     data_dir = totalspineseg_data_dir or required(
         segmentation, "totalspineseg_data_dir", "segmentation"
     )
-    totalspineseg_canal_label = required(
-        segmentation, "totalspineseg_canal_label", "segmentation"
-    )
-    canal_metrics_labels = required(
-        segmentation, "totalspineseg_canal_labels", "segmentation"
-    )
-    if (
-        not isinstance(canal_metrics_labels, list)
-        or not canal_metrics_labels
-        or any(
-            isinstance(label, bool) or not isinstance(label, int) or label <= 0
-            for label in canal_metrics_labels
-        )
-    ):
-        raise ValueError(
-            "segmentation.totalspineseg_canal_labels must be a nonempty list of positive integers"
-        )
     segmentation_label_intervals = required(
         normalization, "segmentation_label_intervals", "normalization"
     )
@@ -120,10 +99,7 @@ def run(
         totalspineseg_data_dir=Path(data_dir).resolve(),
         references=references,
         scale_options=scale_options,
-        totalspineseg_canal_label=totalspineseg_canal_label,
-        totalspineseg_canal_labels=canal_metrics_labels,
         segmentation_label_intervals=segmentation_label_intervals,
-        disc_labels=disc_labels,
         straightening_options=straightening_options,
         histogram_options=histogram_options,
         disc_metrics_options=disc_metrics_options,
@@ -152,7 +128,6 @@ def run(
             raise ValueError(
                 f"Reference for {weight!r} must include image and label_map"
             )
-        metric_disc_labels, level_coordinates = parse_disc_labels(disc_labels)
         output_dir = Path(output_directory).resolve()
         stem = get_stem(image_path)
 
@@ -176,11 +151,7 @@ def run(
             reference_label_map=NiftiGz(reference["label_map"])
             if reference is not None
             else None,
-            level_coordinates=level_coordinates,
-            totalspineseg_canal_label=totalspineseg_canal_label,
-            totalspineseg_canal_labels=canal_metrics_labels,
             segmentation_label_intervals=segmentation_label_intervals,
-            disc_labels=metric_disc_labels,
             straightening_options=straightening_options,
             histogram_options=histogram_options,
             scale_options=scale_options,

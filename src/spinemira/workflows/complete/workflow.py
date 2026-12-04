@@ -1,15 +1,16 @@
 """A composed Pydra workflow for spine analysis."""
 
 from importlib.metadata import version
+import math
 from pathlib import Path
 
-import numpy as np
 from fileformats.application import Json
 from fileformats.core import FileSet
 from fileformats.medimage import NiftiGz
 from pydra.compose import python, workflow
 
 import spinemira
+from spinemira.core.segmentation.labels import TotalSpineSegLabels
 from spinemira.io.mids import extract_entities_from_path, resolve_derivative
 from spinemira.tasks.mids import (
     index,
@@ -34,6 +35,56 @@ from spinemira.workflows.metrics.canal.workflow import (
     calc_canal_metrics_single_image_workflow,
 )
 from spinemira.workflows.metrics.collect.workflow import collect_metrics_workflow
+
+SCALE_NORMALIZATION_LABEL = TotalSpineSegLabels.SPINAL_CANAL.value
+CENTERLINE_AND_CANAL_METRICS_LABELS = [
+    TotalSpineSegLabels.SPINAL_CORD.value,
+    TotalSpineSegLabels.SPINAL_CANAL.value,
+]
+
+# Ordered from superior to inferior; L5–S1 is the zero coordinate.
+DISC_LABELS = {
+    "DISC_C2_C3": TotalSpineSegLabels.DISC_C2_C3.value,
+    "DISC_C3_C4": TotalSpineSegLabels.DISC_C3_C4.value,
+    "DISC_C4_C5": TotalSpineSegLabels.DISC_C4_C5.value,
+    "DISC_C5_C6": TotalSpineSegLabels.DISC_C5_C6.value,
+    "DISC_C6_C7": TotalSpineSegLabels.DISC_C6_C7.value,
+    "DISC_C7_T1": TotalSpineSegLabels.DISC_C7_T1.value,
+    "DISC_T1_T2": TotalSpineSegLabels.DISC_T1_T2.value,
+    "DISC_T2_T3": TotalSpineSegLabels.DISC_T2_T3.value,
+    "DISC_T3_T4": TotalSpineSegLabels.DISC_T3_T4.value,
+    "DISC_T4_T5": TotalSpineSegLabels.DISC_T4_T5.value,
+    "DISC_T5_T6": TotalSpineSegLabels.DISC_T5_T6.value,
+    "DISC_T6_T7": TotalSpineSegLabels.DISC_T6_T7.value,
+    "DISC_T7_T8": TotalSpineSegLabels.DISC_T7_T8.value,
+    "DISC_T8_T9": TotalSpineSegLabels.DISC_T8_T9.value,
+    "DISC_T9_T10": TotalSpineSegLabels.DISC_T9_T10.value,
+    "DISC_T10_T11": TotalSpineSegLabels.DISC_T10_T11.value,
+    "DISC_T11_T12": TotalSpineSegLabels.DISC_T11_T12.value,
+    "DISC_T12_L1": TotalSpineSegLabels.DISC_T12_L1.value,
+    "DISC_L1_L2": TotalSpineSegLabels.DISC_L1_L2.value,
+    "DISC_L2_L3": TotalSpineSegLabels.DISC_L2_L3.value,
+    "DISC_L3_L4": TotalSpineSegLabels.DISC_L3_L4.value,
+    "DISC_L4_L5": TotalSpineSegLabels.DISC_L4_L5.value,
+    "DISC_L5_S": TotalSpineSegLabels.DISC_L5_S.value,
+}
+
+
+def disc_level_coordinates(spacing_mm: float) -> dict[int, float]:
+    """Generate physical disc coordinates from the configured spacing."""
+    if (
+        isinstance(spacing_mm, bool)
+        or not isinstance(spacing_mm, (int, float))
+        or not math.isfinite(spacing_mm)
+        or spacing_mm <= 0
+    ):
+        raise ValueError(
+            "straightening.disc_spacing_mm must be a positive finite number"
+        )
+    return {
+        label: index * spacing_mm
+        for index, label in enumerate(reversed(list(DISC_LABELS.values())))
+    }
 
 
 @python.define(outputs=["weight"])
@@ -152,11 +203,7 @@ def complete_single_image_workflow(
     data_dir: Path,
     reference_image: NiftiGz | None,
     reference_label_map: NiftiGz | None,
-    level_coordinates: dict[int, float],
-    totalspineseg_canal_label: int,
-    totalspineseg_canal_labels: list[int],
     segmentation_label_intervals: list[list[int]],
-    disc_labels: dict[str, int],
     straightening_options: dict,
     histogram_options: dict,
     disc_metrics_options: dict,
@@ -177,11 +224,15 @@ def complete_single_image_workflow(
         ),
         name="totalspineseg",
     )
+    straightening_options = dict(straightening_options)
+    level_coordinates = disc_level_coordinates(
+        straightening_options.pop("disc_spacing_mm", None)
+    )
     straight = workflow.add(
         straighten_image_workflow(
             image=image,
             label_map=spine.label_map,
-            spinal_canal_label=totalspineseg_canal_labels,
+            spinal_canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
             level_coordinates=level_coordinates,
             **straightening_options,
             output_image_path=straight_image_path,
@@ -209,7 +260,7 @@ def complete_single_image_workflow(
         normalized_file = normalized.file
     elif reference_image is None and reference_label_map is None:
         options = {
-            "label": totalspineseg_canal_label,
+            "label": SCALE_NORMALIZATION_LABEL,
             "nbins": 1024,
             "rescale_to_positive": False,
         }
@@ -237,7 +288,7 @@ def complete_single_image_workflow(
         calc_disc_metrics_single_image_workflow(
             image=normalized_file,
             label_map=straight.label_map,
-            disc_labels=disc_labels,
+            disc_labels=DISC_LABELS,
             output_json=disc_path,
             **disc_options,
             overwrite=overwrite,
@@ -248,7 +299,7 @@ def complete_single_image_workflow(
         calc_canal_metrics_single_image_workflow(
             label_map=straight.label_map,
             output_json=canal_metrics_path,
-            canal_label=totalspineseg_canal_labels,
+            canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
             overwrite=overwrite,
         ),
         name="canal_metrics",
@@ -260,40 +311,6 @@ def complete_single_image_workflow(
         straight.label_map,
         normalized_file,
     )
-
-
-def parse_disc_labels(
-    disc_labels: dict[str, dict[str, int | float]],
-) -> tuple[dict[str, int], dict[int, float]]:
-    """Split named disc configuration into labels and physical z coordinates."""
-    labels = {}
-    coordinates = {}
-    for name, entry in disc_labels.items():
-        if (
-            not isinstance(entry, dict)
-            or "label" not in entry
-            or "z_coordinate" not in entry
-        ):
-            raise ValueError(f"Disc {name!r} must have label and z_coordinate fields")
-        label = entry["label"]
-        coordinate = entry["z_coordinate"]
-        if isinstance(label, bool) or not isinstance(label, int) or label <= 0:
-            raise ValueError(f"Disc {name!r} label must be a positive integer")
-        if (
-            isinstance(coordinate, bool)
-            or not isinstance(coordinate, (int, float))
-            or not np.isfinite(coordinate)
-        ):
-            raise ValueError(f"Disc {name!r} z_coordinate must be a finite number")
-        if label in coordinates:
-            raise ValueError(f"Disc label {label} is configured more than once")
-        labels[name] = label
-        coordinates[label] = float(coordinate)
-    if len(coordinates) < 2:
-        raise ValueError("disc_labels must contain at least two disc levels")
-    if len(set(coordinates.values())) != len(coordinates):
-        raise ValueError("Disc z coordinates must be distinct")
-    return labels, coordinates
 
 
 @workflow.define(
@@ -311,10 +328,7 @@ def complete_dataset_workflow(
     image_query: str,
     totalspineseg_data_dir: Path,
     columns: dict[str, str],
-    totalspineseg_canal_label: int,
-    totalspineseg_canal_labels: list[int],
     segmentation_label_intervals: list[list[int]],
-    disc_labels: dict[str, dict[str, int | float]],
     straightening_options: dict,
     histogram_options: dict,
     disc_metrics_options: dict,
@@ -327,7 +341,6 @@ def complete_dataset_workflow(
     overwrite: bool = False,
 ):
     """Run all processing and collection as one connected Pydra graph."""
-    metric_disc_labels, level_coordinates = parse_disc_labels(disc_labels)
     references = references or {}
     mids = workflow.add(
         index(dataset_root=dataset_root, include_derivative=True), name="index"
@@ -379,11 +392,7 @@ def complete_dataset_workflow(
     processed = workflow.add(
         complete_single_image_workflow(
             data_dir=totalspineseg_data_dir,
-            level_coordinates=level_coordinates,
-            totalspineseg_canal_label=totalspineseg_canal_label,
-            totalspineseg_canal_labels=totalspineseg_canal_labels,
             segmentation_label_intervals=segmentation_label_intervals,
-            disc_labels=metric_disc_labels,
             straightening_options=straightening_options,
             histogram_options=histogram_options,
             scale_options=scale_options,
