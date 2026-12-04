@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from numbers import Integral
 from typing import Literal, cast
-from warnings import deprecated
+import warnings
 
 import SimpleITK as sitk
 import numpy as np
@@ -19,7 +19,6 @@ from spinemira.pipelines.config import with_cli_config
 logger = logging.getLogger(__name__)
 
 
-@deprecated("Use straighten instead")
 def straighten_coord(
     curve_points_physical,
     images,
@@ -53,6 +52,8 @@ def straighten_coord(
     list of sitk.Image
         The straightened image(s), with the curved centerline mapped to the Superior-Inferior axis.
     """
+
+    warnings.warn("Use straighten instead", DeprecationWarning, stacklevel=2)
 
     if not isinstance(images, (list, tuple)):
         images = [images]
