@@ -1,16 +1,13 @@
 import logging
+
 from importlib.metadata import version
 from pathlib import Path
 
 from fileformats.application import Json
 from fileformats.medimage import NiftiGz
-from matplotlib.figure import Figure
-from matplotlib.pylab import Axes
 from pydra.compose import workflow
-from matplotlib import pyplot as plt
 
 import spinemira
-from spinemira.core.analysis.canal import SpinalCanalMetrics
 from spinemira.tasks.canal import calc_spinal_canal_metrics
 from spinemira.tasks.mids import (
     index,
@@ -21,79 +18,6 @@ from spinemira.tasks.mids import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def plot_spinal_canal_metrics(
-    metrics: SpinalCanalMetrics,
-    figsize: tuple[float, float] = (10, 9),
-) -> tuple[Figure, tuple[Axes, Axes, Axes]]:
-    """Computed metrics.
-
-    Parameters
-    ----------
-    metrics : SpinalCanalMetrics
-        Measurements returned by the spinal canal metrics calculation. All
-        measurement lists must have the same length as ``z_position``. Optional
-        ``level_coordinates`` maps disc names to physical z coordinates.
-    figsize : tuple[float, float], optional
-        Figure size in inches.
-
-    Returns
-    -------
-    tuple[Figure, tuple[Axes, Axes, Axes]]
-        The figure and the area, solidity and width axes, respectively. The caller can
-        further customize, display, or save the figure.
-    """
-
-    positions = metrics["z_position"]
-
-    fig, (area_ax, shape_ax, width_ax) = plt.subplots(
-        3, 1, sharex=True, figsize=figsize
-    )
-
-    area_ax.plot(positions, metrics["area"], label="Canal area")
-    area_ax.plot(positions, metrics["convex_area"], label="Convex area")
-    area_ax.set_ylabel("Area (mm²)")
-    area_ax.legend()
-
-    if "solidity" in metrics:
-        shape_ax.plot(positions, metrics["solidity"], label="Solidity")
-    if "eccentricity" in metrics:
-        shape_ax.plot(positions, metrics["eccentricity"], label="Eccentricity")
-    shape_ax.legend()
-    shape_ax.set_ylabel("Solidity / Eccentricity")
-
-    if "lr" in metrics:
-        width_ax.plot(positions, metrics["lr"], label="LR")
-    if "ap" in metrics:
-        width_ax.plot(positions, metrics["ap"], label="AP")
-    width_ax.legend()
-
-    width_ax.set_ylabel("Width (mm)")
-    width_ax.set_xlabel("Physical z position (mm)")
-
-    levels = metrics.get("level_coordinates") or {}
-    if levels and len(positions):
-        lower, upper = min(positions), max(positions)
-        visible_levels = sorted(
-            (
-                (coordinate, name)
-                for name, coordinate in levels.items()
-                if lower <= coordinate <= upper
-            ),
-            key=lambda level: level[0],
-        )
-        if visible_levels:
-            width_ax.set_xticks([coordinate for coordinate, _ in visible_levels])
-            width_ax.set_xticklabels(
-                [name for _, name in visible_levels],
-                rotation=45,
-                ha="right",
-            )
-
-    fig.tight_layout()
-
-    return fig, (area_ax, shape_ax, width_ax)
 
 
 @workflow.define(outputs=["file"])
