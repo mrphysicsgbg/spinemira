@@ -35,7 +35,7 @@ def plot_spinal_canal_metrics(
 
     area_ax.plot(positions, metrics["area"], label="Canal area")
     area_ax.plot(positions, metrics["convex_area"], label="Convex area")
-    area_ax.set_ylabel("Area (mm²)")
+    area_ax.set_ylabel("Area (mm$^2$)")
     area_ax.legend()
 
     if "solidity" in metrics:
@@ -81,6 +81,7 @@ def plot_spinal_canal_metrics(
 def plot_spinal_canal_metric_differences(
     metrics_list: list[SpinalCanalMetrics],
     labels: list[str] | None = None,
+    plot_relative: bool | None = None,
     figsize: tuple[float, float] = (10, 9),
 ) -> tuple[Figure, tuple[Axes, Axes, Axes]]:
     """Plot percentage changes relative to the first file, aligned by disc levels.
@@ -96,6 +97,9 @@ def plot_spinal_canal_metric_differences(
         labels = [f"File {i + 1}" for i in range(len(metrics_list))]
     if len(labels) != len(metrics_list):
         raise ValueError("provide one label per metrics file")
+
+    if plot_relative is None:
+        plot_relative = False
 
     def series(metrics, key):
         x = np.asarray(metrics["z_position"], dtype=float)
@@ -158,18 +162,19 @@ def plot_spinal_canal_metric_differences(
                 )
                 ax.plot(
                     target,
-                    relative_change,
+                    relative_change if plot_relative else difference,
                     label=f"{label}: {key.replace('_', ' ')}",
                 )
                 plotted = True
         if not plotted:
             raise ValueError(f"{label}: no comparable measurements overlap")
 
-    for ax, ylabel in zip(
-        axes,
-        ("Area change (%)", "Shape change (%)", "Width change (%)"),
-        strict=True,
-    ):
+    if plot_relative:
+        ylabels = ("Area change (%)", "Shape change (%)", "Width change (%)")
+    else:
+        ylabels = ("Area change (mm$^2$)", "Shape change (mm)", "Width change (mm)")
+
+    for ax, ylabel in zip(axes, ylabels, strict=True):
         ax.axhline(0, color="0.5", linewidth=0.8)
         ax.set_ylabel(ylabel)
         if ax.get_legend_handles_labels()[0]:
