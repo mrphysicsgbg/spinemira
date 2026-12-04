@@ -16,23 +16,32 @@ class SpinalCanalMetrics(TypedDict):
     lr: list[float]
     ap: list[float]
     eccentricity: list[tuple[float, float]]
+    level_coordinates: dict[str, float] | None
 
 
 def calc_spinal_canal_metrics_longitudinal_axis(
-    mask: sitk.Image, canal_label: int | list[int] | None = None
+    mask: sitk.Image,
+    canal_label: int | list[int] | None = None,
+    level_coordinates: dict[str, float] | None = None,
 ) -> SpinalCanalMetrics:
     """Calculate per-slice canal metrics after orienting the image to LPS.
 
-    Widths are the extents of the segmented voxel footprints projected onto
-    the physical LPS left-right and anterior-posterior axes, including voxel
-    boundaries. Area is measured in the image slice plane. For oblique images,
-    slices remain oblique and z_position is the physical z coordinate at the
-    slice's (0, 0) index; the image is not resampled to axial planes.
+    This method requires the input mask of the spinal canal to be straightened such as the canal follows the
+    superior to inferior axis.
 
-    canal_label selects one or more labels. If None, all positive voxels are
-    included. Empty slices have zero area, widths and ellipsoid diameters, and undefined solidity
-    (None). Ellipsoid diameters are the two principal-axis diameters in the
-    slice plane, in the order returned by SimpleITK.
+    Parameters
+    ----------
+    mask : sitk.Image
+        Mask of spinal canal
+    canal_label : int | list[int] | None, optional
+        Label or labels of canal in mask. By default non-zero values in the mask.
+    level_coordinates : dict[str, float] | None, optional
+        Dictionary mapping disc to z-coordinates.
+
+    Returns
+    -------
+    SpinalCanalMetrics
+        Dictionary with canal metrics
     """
     mask_lps = sitk.DICOMOrient(mask, "LPS")
     mask_arr = sitk.GetArrayViewFromImage(mask_lps)
@@ -106,4 +115,5 @@ def calc_spinal_canal_metrics_longitudinal_axis(
         lr=lr,
         ap=ap,
         eccentricity=eccentricity,
+        level_coordinates=level_coordinates,
     )

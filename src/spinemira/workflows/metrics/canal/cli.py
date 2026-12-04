@@ -20,6 +20,7 @@ def run_calculate_canal_metrics_dataset_workflow(
     worker: str = "debug",
     plot: Path | None = None,
     plot_output: Path | None = None,
+    level_coordinates: dict[str, float] | None = None,
 ):
     """Calculate canal metrics, or plot a metrics JSON file with --plot.
 
@@ -63,6 +64,7 @@ def run_calculate_canal_metrics_dataset_workflow(
         label_map_query=label_map_query,
         output_derivative_name=output_derivative_name,
         canal_label=canal_label,
+        level_coordinates=level_coordinates,
         load_sidecars=load_sidecars,
         overwrite=overwrite,
     )
