@@ -31,6 +31,7 @@ def run(
     overwrite: bool = False,
     worker: str = "debug",
     rerun: bool = False,
+    extreme_level_trim: float = 0.0,
 ):
     """Run the complete spine analysis pipeline."""
     for name, section in (
@@ -108,6 +109,7 @@ def run(
         straightening_options=straightening_options,
         histogram_options=histogram_options,
         disc_metrics_options=disc_metrics_options,
+        extreme_level_trim=extreme_level_trim,
         device=device,
         totalspineseg_executable=totalspineseg_executable,
         sct_deepseg_executable=sct_deepseg_executable,
@@ -163,6 +165,7 @@ def run(
             histogram_options=histogram_options,
             scale_options=scale_options,
             disc_metrics_options=disc_metrics_options,
+            extreme_level_trim=extreme_level_trim,
             device=device,
             totalspineseg_executable=totalspineseg_executable,
             sct_deepseg_executable=sct_deepseg_executable,

@@ -252,6 +252,7 @@ def complete_single_image_workflow(
     totalspineseg_executable: str = "totalspineseg",
     sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
+    extreme_level_trim: float = 0.0,
 ):
     """Compose the processing workflows for one image."""
     spine = workflow.add(
@@ -357,6 +358,7 @@ def complete_single_image_workflow(
             output_json=canal_metrics_path,
             canal_label=CENTERLINE_AND_CANAL_METRICS_LABELS,
             level_coordinates=level_coordinates,
+            extreme_level_trim=extreme_level_trim,
             overwrite=overwrite,
         ),
         name="canal_metrics",
@@ -397,6 +399,7 @@ def complete_dataset_workflow(
     totalspineseg_executable: str = "totalspineseg",
     sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
+    extreme_level_trim: float = 0.0,
 ):
     """Run all processing and collection as one connected Pydra graph."""
     references = references or {}
@@ -457,6 +460,7 @@ def complete_dataset_workflow(
             histogram_options=histogram_options,
             scale_options=scale_options,
             disc_metrics_options=disc_metrics_options,
+            extreme_level_trim=extreme_level_trim,
             device=device,
             totalspineseg_executable=totalspineseg_executable,
             sct_deepseg_executable=sct_deepseg_executable,

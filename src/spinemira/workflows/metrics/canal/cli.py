@@ -52,11 +52,16 @@ def run_calculate_canal_metrics_dataset_workflow(
     plot: str | None = None,
     plot_output: Path | None = None,
     plot_relative: bool | None = None,
+    plot_per_level: bool = False,
     level_coordinates: dict[str, float] | None = None,
+    extreme_level_trim: float = 0.0,
 ):
     """Calculate canal metrics, or plot a metrics JSON file with --plot.
 
-    Use --plot-output to save the figure; otherwise the plot is displayed.
+    Use --plot-per-level to plot per-level metrics. With multiple files it
+    compares each file against the first; --plot-relative expresses differences
+    as percentages. Use
+    --plot-output to save the figure; otherwise the plot is displayed.
     Pipeline mode requires --dataset-root, --label-map-query and
     --output-derivative-name (or their equivalents in a config file).
     """
@@ -65,7 +70,7 @@ def run_calculate_canal_metrics_dataset_workflow(
 
         from spinemira.workflows.metrics.canal.plots import (
             plot_spinal_canal_metrics,
-            plot_spinal_canal_metric_differences,
+            plot_spinal_canal_level_metrics,
         )
 
         names = [name.strip() for name in str(plot).split(";")]
@@ -78,10 +83,14 @@ def run_calculate_canal_metrics_dataset_workflow(
         for path in paths:
             with path.open(encoding="utf-8") as metrics_file:
                 metrics_list.append(json.load(metrics_file))
-        if len(metrics_list) == 1:
-            fig, _ = plot_spinal_canal_metrics(metrics_list[0])
+        if plot_per_level:
+            fig, _ = plot_spinal_canal_level_metrics(
+                metrics_list,
+                labels=_comparison_labels(paths),
+                plot_relative=bool(plot_relative),
+            )
         else:
-            fig, _ = plot_spinal_canal_metric_differences(
+            fig, _ = plot_spinal_canal_metrics(
                 metrics_list,
                 labels=_comparison_labels(paths),
                 plot_relative=plot_relative,
@@ -95,6 +104,8 @@ def run_calculate_canal_metrics_dataset_workflow(
 
     if plot_output is not None:
         raise SystemExit("--plot-output requires --plot")
+    if plot_per_level:
+        raise SystemExit("--plot-per-level requires --plot")
     missing = [
         name
         for name, value in (
@@ -115,6 +126,7 @@ def run_calculate_canal_metrics_dataset_workflow(
         output_derivative_name=output_derivative_name,
         canal_label=canal_label,
         level_coordinates=level_coordinates,
+        extreme_level_trim=extreme_level_trim,
         load_sidecars=load_sidecars,
         overwrite=overwrite,
     )

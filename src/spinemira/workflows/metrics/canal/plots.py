@@ -1,5 +1,7 @@
 """Plot spinal canal metrics and comparisons."""
 
+from typing import Literal
+
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
@@ -8,98 +10,170 @@ from matplotlib.pylab import Axes
 from spinemira.core.analysis.canal import SpinalCanalMetrics
 
 
-def plot_spinal_canal_metrics(
-    metrics: SpinalCanalMetrics,
-    figsize: tuple[float, float] = (10, 9),
-) -> tuple[Figure, tuple[Axes, Axes, Axes]]:
-    """Computed metrics.
+def plot_spinal_canal_level_metrics(
+    metrics: SpinalCanalMetrics | list[SpinalCanalMetrics],
+    figsize: tuple[float, float] = (12, 9),
+    labels: list[str] | None = None,
+    plot_relative: bool = False,
+) -> tuple[Figure, np.ndarray]:
+    """Plot per-level metrics and their ratios to the reference medians."""
+    metrics_list = metrics if isinstance(metrics, list) else [metrics]
+    if not metrics_list:
+        raise ValueError("at least one metrics file is required")
+    if labels is None:
+        labels = [f"File {i + 1}" for i in range(len(metrics_list))]
+    if len(labels) != len(metrics_list):
+        raise ValueError("provide one label per metrics file")
+    plot_differences = len(metrics_list) > 1
+    level_sets = []
+    for entry, label in zip(metrics_list, labels, strict=True):
+        levels = entry.get("per_level_metrics")
+        if not levels:
+            raise ValueError(f"{label}: per-level metrics are required for plotting")
+        level_sets.append(levels)
 
-    Parameters
-    ----------
-    metrics : SpinalCanalMetrics
-        Metrics to plot
-    figsize : tuple[float, float], optional
-        Figure size in inches.
-
-    Returns
-    -------
-    tuple[Figure, tuple[Axes, Axes, Axes]]
-        The figure and the area, solidity and width axes, respectively.
-    """
-
-    positions = metrics["z_position"]
-
-    fig, (area_ax, shape_ax, width_ax) = plt.subplots(
-        3, 1, sharex=True, figsize=figsize
+    if plot_differences:
+        for levels, label in zip(level_sets[1:], labels[1:], strict=True):
+            if not (levels.keys() & level_sets[0].keys()):
+                raise ValueError(f"{label}: no comparable levels overlap")
+        names = list(level_sets[0])
+    else:
+        names = list(level_sets[0])
+    positions = np.arange(len(names))
+    fig, axes = plt.subplots(3, 2, sharex=True, figsize=figsize)
+    metric_key = Literal[
+        "min_area", "min_rel_area", "min_lr", "min_lr_rel", "min_ap", "min_ap_rel"
+    ]
+    rows: tuple[tuple[metric_key, metric_key, str], ...] = (
+        ("min_area", "min_rel_area", "Minimum area (mm$^2$)"),
+        ("min_lr", "min_lr_rel", "Minimum LR width (mm)"),
+        ("min_ap", "min_ap_rel", "Minimum AP width (mm)"),
     )
-
-    area_ax.plot(positions, metrics["area"], label="Canal area")
-    area_ax.plot(positions, metrics["convex_area"], label="Convex area")
-    area_ax.set_ylabel("Area (mm$^2$)")
-    area_ax.legend()
-
-    if "solidity" in metrics:
-        shape_ax.plot(positions, metrics["solidity"], label="Solidity")
-    if "eccentricity" in metrics:
-        shape_ax.plot(positions, metrics["eccentricity"], label="Eccentricity")
-    shape_ax.legend()
-    shape_ax.set_ylabel("Solidity / Eccentricity")
-
-    if "lr" in metrics:
-        width_ax.plot(positions, metrics["lr"], label="LR")
-    if "ap" in metrics:
-        width_ax.plot(positions, metrics["ap"], label="AP")
-    width_ax.legend()
-
-    width_ax.set_ylabel("Width (mm)")
-    width_ax.set_xlabel("Physical z position (mm)")
-
-    levels = metrics.get("level_coordinates") or {}
-    if levels and len(positions):
-        lower, upper = min(positions), max(positions)
-        visible_levels = sorted(
-            (
-                (coordinate, name)
-                for name, coordinate in levels.items()
-                if lower <= coordinate <= upper
-            ),
-            key=lambda level: level[0],
+    for (absolute, relative, ylabel), (absolute_ax, relative_ax) in zip(
+        rows, axes, strict=True
+    ):
+        plotted_levels = level_sets[1:] if plot_differences else level_sets
+        plotted_labels = labels[1:] if plot_differences else labels
+        for levels, label in zip(plotted_levels, plotted_labels, strict=True):
+            for ax, key in ((absolute_ax, absolute), (relative_ax, relative)):
+                values = []
+                for name in names:
+                    value = levels[name][key] if name in levels else None
+                    if plot_differences:
+                        reference = level_sets[0][name][key]
+                        if (
+                            value is None
+                            or reference is None
+                            or (plot_relative and reference == 0)
+                        ):
+                            value = None
+                        else:
+                            value = value - reference
+                            if plot_relative:
+                                value = 100 * value / reference
+                    values.append(value)
+                ax.plot(
+                    positions,
+                    values,
+                    marker="o",
+                    label=label,
+                )
+        if len(metrics_list) > 1:
+            absolute_ax.legend()
+            relative_ax.legend()
+        if plot_differences:
+            absolute_ax.axhline(0, color="0.5", linewidth=0.8)
+            relative_ax.axhline(0, color="0.5", linewidth=0.8)
+        absolute_ax.set_ylabel(
+            "Change (%)"
+            if plot_differences and plot_relative
+            else f"{ylabel} change"
+            if plot_differences
+            else ylabel
         )
-        if visible_levels:
-            width_ax.set_xticks([coordinate for coordinate, _ in visible_levels])
-            width_ax.set_xticklabels(
-                [name for _, name in visible_levels],
-                rotation=45,
-                ha="right",
-            )
+        relative_ax.set_ylabel(
+            "Change (%)"
+            if plot_differences and plot_relative
+            else "Ratio change"
+            if plot_differences
+            else "Ratio to reference median"
+        )
 
+    axes[0, 0].set_title("Absolute minima" + (" change" if plot_differences else ""))
+    axes[0, 1].set_title("Normalized minima" + (" change" if plot_differences else ""))
+    for ax in axes[-1]:
+        ax.set_xticks(positions, names, rotation=45, ha="right")
+        ax.set_xlabel(f"Level, reference: {labels[0]}" if plot_differences else "Level")
     fig.tight_layout()
+    return fig, axes
 
-    return fig, (area_ax, shape_ax, width_ax)
 
-
-def plot_spinal_canal_metric_differences(
-    metrics_list: list[SpinalCanalMetrics],
+def plot_spinal_canal_metrics(
+    metrics: SpinalCanalMetrics | list[SpinalCanalMetrics],
+    figsize: tuple[float, float] = (10, 9),
     labels: list[str] | None = None,
     plot_relative: bool | None = None,
-    figsize: tuple[float, float] = (10, 9),
 ) -> tuple[Figure, tuple[Axes, Axes, Axes]]:
-    """Plot percentage changes relative to the first file, aligned by disc levels.
-
-    Disc coordinates map each comparison's physical positions onto the first file's coordinates by piecewise linear
-    interpolation. Measurements are interpolated onto the first file's positions within the shared level and
-    measurement ranges; no values are extrapolated. If fewer than two levels are shared, align directly using physical
-    z positions.
-    """
-    if len(metrics_list) < 2:
-        raise ValueError("at least two metrics files are required for comparison")
+    """Plot canal measurements or changes from the first input along z."""
+    metrics_list = metrics if isinstance(metrics, list) else [metrics]
+    if not metrics_list:
+        raise ValueError("at least one metrics file is required")
     if labels is None:
         labels = [f"File {i + 1}" for i in range(len(metrics_list))]
     if len(labels) != len(metrics_list):
         raise ValueError("provide one label per metrics file")
 
-    if plot_relative is None:
-        plot_relative = False
+    if len(metrics_list) == 1:
+        metrics = metrics_list[0]
+        positions = metrics["z_position"]
+
+        fig, (area_ax, shape_ax, width_ax) = plt.subplots(
+            3, 1, sharex=True, figsize=figsize
+        )
+
+        area_ax.plot(positions, metrics["area"], label="Canal area")
+        area_ax.plot(positions, metrics["convex_area"], label="Convex area")
+        area_ax.set_ylabel("Area (mm$^2$)")
+        area_ax.legend()
+
+        if "solidity" in metrics:
+            shape_ax.plot(positions, metrics["solidity"], label="Solidity")
+        if "eccentricity" in metrics:
+            shape_ax.plot(positions, metrics["eccentricity"], label="Eccentricity")
+        shape_ax.legend()
+        shape_ax.set_ylabel("Solidity / Eccentricity")
+
+        if "lr" in metrics:
+            width_ax.plot(positions, metrics["lr"], label="LR")
+        if "ap" in metrics:
+            width_ax.plot(positions, metrics["ap"], label="AP")
+        width_ax.legend()
+
+        width_ax.set_ylabel("Width (mm)")
+        width_ax.set_xlabel("Physical z position (mm)")
+
+        levels = metrics.get("level_coordinates") or {}
+        if levels and len(positions):
+            lower, upper = min(positions), max(positions)
+            visible_levels = sorted(
+                (
+                    (coordinate, name)
+                    for name, coordinate in levels.items()
+                    if lower <= coordinate <= upper
+                ),
+                key=lambda level: level[0],
+            )
+            if visible_levels:
+                width_ax.set_xticks([coordinate for coordinate, _ in visible_levels])
+                width_ax.set_xticklabels(
+                    [name for _, name in visible_levels],
+                    rotation=45,
+                    ha="right",
+                )
+
+        fig.tight_layout()
+
+        return fig, (area_ax, shape_ax, width_ax)
 
     def series(metrics, key):
         x = np.asarray(metrics["z_position"], dtype=float)
@@ -172,7 +246,7 @@ def plot_spinal_canal_metric_differences(
     if plot_relative:
         ylabels = ("Area change (%)", "Shape change (%)", "Width change (%)")
     else:
-        ylabels = ("Area change (mm$^2$)", "Shape change (mm)", "Width change (mm)")
+        ylabels = ("Area change (mm$^2$)", "Shape change", "Width change (mm)")
 
     for ax, ylabel in zip(axes, ylabels, strict=True):
         ax.axhline(0, color="0.5", linewidth=0.8)
