@@ -27,6 +27,7 @@ def calc_canal_metrics_single_image_workflow(
     canal_label: int | list[int] | None = None,
     overwrite: bool = False,
     level_coordinates: dict[str, float] | None = None,
+    extreme_level_trim: float = 0.0,
 ) -> Json:
     """Calculate and publish spinal canal metrics for one segmentation.
 
@@ -43,6 +44,7 @@ def calc_canal_metrics_single_image_workflow(
             label_map=label_map,
             canal_label=canal_label,
             level_coordinates=level_coordinates,
+            extreme_level_trim=extreme_level_trim,
         ),
         name="calc_spinal_canal_metrics",
     )
@@ -62,6 +64,7 @@ def calc_canal_metrics_dataset_workflow(
     load_sidecars: bool = False,
     overwrite: bool = False,
     level_coordinates: dict[str, float] | None = None,
+    extreme_level_trim: float = 0.0,
 ) -> list[Json]:
     """Calculate canal metrics for segmentations matching a MIDS query.
 
@@ -104,6 +107,7 @@ def calc_canal_metrics_dataset_workflow(
             canal_label=canal_label,
             overwrite=overwrite,
             level_coordinates=level_coordinates,
+            extreme_level_trim=extreme_level_trim,
         )
         .split(
             ("label_map", "output_json"),

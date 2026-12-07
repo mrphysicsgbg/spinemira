@@ -14,11 +14,15 @@ def calc_spinal_canal_metrics(
     label_map: NiftiGz,
     canal_label: int | list[int] | None,
     level_coordinates: dict[str, float] | None = None,
+    extreme_level_trim: float = 0.0,
 ) -> Json:
     label_map_sitk = load_label_map(label_map.fspath)
 
     metrics = calc_spinal_canal_metrics_longitudinal_axis(
-        label_map_sitk, canal_label=canal_label, level_coordinates=level_coordinates
+        label_map_sitk,
+        canal_label=canal_label,
+        level_coordinates=level_coordinates,
+        extreme_level_trim=extreme_level_trim,
     )
 
     result_file = Path.cwd() / "spinal_canal_metrics.json"

@@ -1,5 +1,7 @@
 dataset_root: ./examples/spider_dataset
 image_query: '`source` == "raw"'
+# Exclude this fraction at the outer end of each extreme canal level.
+extreme_level_trim: 0.0
 segmentation:
   totalspineseg_data_dir: ./totalspineseg-data
 

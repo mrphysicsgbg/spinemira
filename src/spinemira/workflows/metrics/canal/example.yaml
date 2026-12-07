@@ -2,3 +2,13 @@ dataset_root: 'examples/spider_dataset/'
 label_map_query: '`pipeline` == "straightened" and `additional_suffixes` == "dseg"'
 canal_label: 100
 output_derivative_name: 'canal_metrics'
+level_coordinates:
+  L5_S1: 0
+  L4_L5: 40
+  L3_L4: 80
+  L2_L3: 120
+  L1_L2: 160
+  T12_L1: 200
+  T11_T12: 240
+  T10_T11: 280
+  T9_T10: 320
