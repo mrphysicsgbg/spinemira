@@ -45,6 +45,14 @@ disc_metrics:
   - 0
   - 0
   max_plane_distance: 5
+# Combine sessions of each subject and image suffix in one report.
+report:
+  group_keys: [sub]
+  sort_order:
+    suffix: [T2w, T1w]
+  reference_match_keys:
+    suffix: T2w
+
 # Collection is independent of image_query and includes all raw images by default.
 collect_metrics:
   raw_query: '`source` == "raw"'

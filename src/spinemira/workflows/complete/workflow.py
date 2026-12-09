@@ -40,6 +40,7 @@ from spinemira.workflows.metrics.canal.workflow import (
     calc_canal_metrics_single_image_workflow,
 )
 from spinemira.workflows.metrics.collect.workflow import collect_metrics_workflow
+from spinemira.workflows.complete.report import create_grouped_reports
 
 SCALE_NORMALIZATION_LABEL = TotalSpineSegLabels.SPINAL_CANAL.value
 CENTERLINE_AND_CANAL_METRICS_LABELS = TotalSpineSegLabels.SPINAL_CANAL.value
@@ -103,13 +104,14 @@ def image_input_paths(images: list[FileSet]) -> list[Path]:
 
 @python.define(
     outputs=[
-        "spine",
+        "segmentation",
         "canal_seg",
         "straight_image",
         "straight_seg",
         "normalized",
         "disc",
         "canal_metrics",
+        "report",
         "reference_images",
         "reference_label_maps",
     ]
@@ -117,13 +119,14 @@ def image_input_paths(images: list[FileSet]) -> list[Path]:
 def output_paths(
     images: list[FileSet],
     weights: list[str],
-    spine_dir: Path,
+    segmentation_dir: Path,
     canal_dir: Path,
     straight_dir: Path,
     normalized_dir: Path,
     scale_normalized_dir: Path,
     disc_dir: Path,
     canal_metrics_dir: Path,
+    report_dir: Path,
     references: dict[str, dict[str, str]],
 ):
     """Validate the selection and resolve all destinations in one task."""
@@ -152,7 +155,7 @@ def output_paths(
         ]
 
     return (
-        dest(spine_dir, "dseg"),
+        dest(segmentation_dir, "dseg"),
         dest(canal_dir, "dseg"),
         dest(straight_dir),
         dest(straight_dir, "dseg"),
@@ -167,6 +170,7 @@ def output_paths(
         ],
         dest(disc_dir, extension="json"),
         dest(canal_metrics_dir, "dseg", "json"),
+        dest(report_dir, extension="pdf"),
         [
             NiftiGz(ref["image"])
             if (ref := references.get(weight)) is not None
@@ -188,21 +192,56 @@ def metric_dependencies(disc: list[Json], canal: list[Json]) -> list[FileSet]:
     return [*disc, *canal]
 
 
+@python.define(
+    outputs=[
+        "paths",
+        "images",
+        "segmentations",
+        "straight_images",
+        "straight_segmentations",
+        "canal_metrics",
+    ]
+)
+def single_report_inputs(
+    image: FileSet,
+    segmentation: NiftiGz,
+    straight_image: NiftiGz,
+    straight_segmentation: NiftiGz,
+    canal_metrics: Json,
+):
+    """Adapt one processed image to the grouped report task."""
+    return (
+        [_select_main_path(image)],
+        [image],
+        [segmentation],
+        [straight_image],
+        [straight_segmentation],
+        [canal_metrics],
+    )
+
+
+@python.define(outputs=["file"])
+def single_report_output(files: list[FileSet]) -> FileSet:
+    if len(files) != 1:
+        raise ValueError("Expected exactly one single-image report")
+    return files[0]
+
+
 @python.define(outputs=["label_map"])
-def replace_canal_labels(spine: NiftiGz, canal: NiftiGz) -> NiftiGz:
+def replace_canal_labels(segmentation: NiftiGz, canal: NiftiGz) -> NiftiGz:
     """Replace TotalSpineSeg cord and canal with the binary SCT canal mask."""
-    spine_image = sitk.ReadImage(str(spine.fspath))
+    segmentation_image = sitk.ReadImage(str(segmentation.fspath))
     canal_image = sitk.ReadImage(str(canal.fspath))
-    if not canal_image.IsSameImageGeometryAs(spine_image):
+    if not canal_image.IsSameImageGeometryAs(segmentation_image):
         canal_image = sitk.Resample(
             canal_image,
-            spine_image,
+            segmentation_image,
             sitk.Transform(),
             sitk.sitkNearestNeighbor,
             0,
             canal_image.GetPixelID(),
         )
-    values = sitk.GetArrayFromImage(spine_image)
+    values = sitk.GetArrayFromImage(segmentation_image)
     values[
         np.isin(
             values,
@@ -216,7 +255,7 @@ def replace_canal_labels(spine: NiftiGz, canal: NiftiGz) -> NiftiGz:
         TotalSpineSegLabels.SPINAL_CANAL.value
     )
     result = sitk.GetImageFromArray(values)
-    result.CopyInformation(spine_image)
+    result.CopyInformation(segmentation_image)
     path = Path.cwd() / "combined_segmentation.nii.gz"
     sitk.WriteImage(result, str(path))
     return NiftiGz(path)
@@ -229,11 +268,13 @@ def replace_canal_labels(spine: NiftiGz, canal: NiftiGz) -> NiftiGz:
         "straight_image",
         "straight_seg",
         "normalized",
+        "report",
+        "segmentation",
     ]
 )
 def complete_single_image_workflow(
     image: FileSet,
-    spine_path: Path,
+    segmentation_path: Path,
     straight_image_path: Path,
     straight_seg_path: Path,
     normalized_path: Path,
@@ -247,18 +288,20 @@ def complete_single_image_workflow(
     histogram_options: dict,
     disc_metrics_options: dict,
     canal_seg_path: Path,
+    report_path: Path,
     scale_options: dict | None = None,
     device: str = "cpu",
     totalspineseg_executable: str = "totalspineseg",
     sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
     extreme_level_trim: float = 0.0,
+    generate_report: bool = True,
 ):
     """Compose the processing workflows for one image."""
-    spine = workflow.add(
+    segmentation = workflow.add(
         totalspineseg_workflow(
             image=image,
-            output_label_map=spine_path,
+            output_label_map=segmentation_path,
             data_dir=data_dir,
             device=device,
             executable=totalspineseg_executable,
@@ -276,7 +319,9 @@ def complete_single_image_workflow(
         name="sct_canal",
     )
     combined = workflow.add(
-        replace_canal_labels(spine=spine.label_map, canal=canal_seg.label_map),
+        replace_canal_labels(
+            segmentation=segmentation.label_map, canal=canal_seg.label_map
+        ),
         name="replace_canal_labels",
     )
     straightening_options = dict(straightening_options)
@@ -363,12 +408,44 @@ def complete_single_image_workflow(
         ),
         name="canal_metrics",
     )
+    report_file = None
+    if generate_report:
+        inputs = workflow.add(
+            single_report_inputs(
+                image=image,
+                segmentation=segmentation.label_map,
+                straight_image=straight.image,
+                straight_segmentation=straight.label_map,
+                canal_metrics=canal_metrics.file,
+            ),
+            name="single_report_inputs",
+        )
+        report = workflow.add(
+            create_grouped_reports(
+                image_paths=inputs.paths,
+                images=inputs.images,
+                segmentations=inputs.segmentations,
+                straight_images=inputs.straight_images,
+                straight_segmentations=inputs.straight_segmentations,
+                canal_metrics=inputs.canal_metrics,
+                output_directory=report_path.parent,
+                output_file=report_path,
+                overwrite=overwrite,
+            ),
+            name="report",
+        )
+        selected = workflow.add(
+            single_report_output(files=report.files), name="single_report_output"
+        )
+        report_file = selected.file
     return (
         disc.file,
         canal_metrics.file,
         straight.image,
         straight.label_map,
         normalized_file,
+        report_file,
+        segmentation.label_map,
     )
 
 
@@ -380,6 +457,7 @@ def complete_single_image_workflow(
         "straight_images",
         "straight_segmentations",
         "normalized",
+        "reports",
     ]
 )
 def complete_dataset_workflow(
@@ -400,6 +478,9 @@ def complete_dataset_workflow(
     sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
     extreme_level_trim: float = 0.0,
+    report_group_keys: list[str] | None = None,
+    report_sort_order: dict[str, list[str]] | None = None,
+    report_reference_match_keys: dict[str, str] | None = None,
 ):
     """Run all processing and collection as one connected Pydra graph."""
     references = references or {}
@@ -422,7 +503,7 @@ def complete_dataset_workflow(
             name=f"initialize_{name}",
         )
 
-    spine_dir = initialize("totalspineseg")
+    segmentation_dir = initialize("totalspineseg")
     canal_dir = initialize("sct_canal_t2")
     straight_dir = initialize("straightened")
     normalized_dir = initialize("histogram_normalized")
@@ -430,6 +511,7 @@ def complete_dataset_workflow(
     disc_dir = initialize("disc_metrics")
     canal_metrics_dir = initialize("canal_metrics")
     collected_dir = initialize("collected_metrics")
+    report_dir = initialize("reports")
     input_paths = workflow.add(
         image_input_paths(images=images.files), name="image_input_paths"
     )
@@ -441,13 +523,14 @@ def complete_dataset_workflow(
         output_paths(
             images=images.files,
             weights=weights.weight,
-            spine_dir=spine_dir.path,
+            segmentation_dir=segmentation_dir.path,
             canal_dir=canal_dir.path,
             straight_dir=straight_dir.path,
             normalized_dir=normalized_dir.path,
             scale_normalized_dir=scale_normalized_dir.path,
             disc_dir=disc_dir.path,
             canal_metrics_dir=canal_metrics_dir.path,
+            report_dir=report_dir.path,
             references=references,
         ),
         name="output_paths",
@@ -465,33 +548,52 @@ def complete_dataset_workflow(
             totalspineseg_executable=totalspineseg_executable,
             sct_deepseg_executable=sct_deepseg_executable,
             overwrite=overwrite,
+            generate_report=False,
         )
         .split(
             (
                 "image",
                 "reference_image",
                 "reference_label_map",
-                "spine_path",
+                "segmentation_path",
                 "canal_seg_path",
                 "straight_image_path",
                 "straight_seg_path",
                 "normalized_path",
                 "disc_path",
                 "canal_metrics_path",
+                "report_path",
             ),
             image=images.files,
             reference_image=paths.reference_images,
             reference_label_map=paths.reference_label_maps,
-            spine_path=paths.spine,
+            segmentation_path=paths.segmentation,
             canal_seg_path=paths.canal_seg,
             straight_image_path=paths.straight_image,
             straight_seg_path=paths.straight_seg,
             normalized_path=paths.normalized,
             disc_path=paths.disc,
             canal_metrics_path=paths.canal_metrics,
+            report_path=paths.report,
         )
         .combine("image"),
         name="process_images",
+    )
+    reports = workflow.add(
+        create_grouped_reports(
+            image_paths=input_paths.paths,
+            segmentations=processed.segmentation,
+            straight_images=processed.straight_image,
+            straight_segmentations=processed.straight_seg,
+            canal_metrics=processed.canal,
+            output_directory=report_dir.path,
+            group_keys=report_group_keys
+            if report_group_keys is not None
+            else ["sub", "suffix"],
+            sort_order=report_sort_order,
+            reference_match_keys=report_reference_match_keys,
+        ),
+        name="group_reports",
     )
     dependencies = workflow.add(
         metric_dependencies(disc=processed.disc, canal=processed.canal),
@@ -528,6 +630,7 @@ def complete_dataset_workflow(
         processed.straight_image,
         processed.straight_seg,
         processed.normalized,
+        reports.files,
     )
 
 

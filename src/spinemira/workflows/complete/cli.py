@@ -11,6 +11,7 @@ from spinemira.workflows.complete.workflow import (
     complete_dataset_workflow,
     complete_single_image_workflow,
 )
+from spinemira.io.mids import FILE_NAME_ENTITY_KEYS
 
 
 @with_cli_config()
@@ -20,6 +21,7 @@ def run(
     normalization: dict,
     disc_metrics: dict,
     collect_metrics: dict | None = None,
+    report: dict | None = None,
     dataset_root: Path | None = None,
     image_query: str | None = None,
     image: Path | None = None,
@@ -42,6 +44,56 @@ def run(
     ):
         if not isinstance(section, dict):
             raise ValueError(f"{name} must be a mapping")
+
+    if report is not None and not isinstance(report, dict):
+        raise ValueError("report must be a mapping")
+
+    if report is not None and set(report) - {
+        "group_keys",
+        "sort_order",
+        "reference_match_keys",
+    }:
+        raise ValueError(
+            "Unknown report settings: "
+            + ", ".join(
+                sorted(
+                    set(report) - {"group_keys", "sort_order", "reference_match_keys"}
+                )
+            )
+        )
+
+    if (
+        report is not None
+        and "group_keys" in report
+        and (
+            not isinstance(report["group_keys"], list)
+            or not all(isinstance(key, str) for key in report["group_keys"])
+        )
+    ):
+        raise ValueError("report.group_keys must be a list of strings")
+
+    if report is not None and "sort_order" in report:
+        order = report["sort_order"]
+        if not isinstance(order, dict) or any(
+            key not in {*FILE_NAME_ENTITY_KEYS, "suffix"}
+            or not isinstance(values, list)
+            or not all(isinstance(value, str) for value in values)
+            or len(values) != len(set(values))
+            for key, values in order.items()
+        ):
+            raise ValueError(
+                "report.sort_order must map filename entity keys to lists of unique strings"
+            )
+
+    if report is not None and "reference_match_keys" in report:
+        keys = report["reference_match_keys"]
+        if not isinstance(keys, dict) or any(
+            key not in {*FILE_NAME_ENTITY_KEYS, "suffix"} or not isinstance(value, str)
+            for key, value in keys.items()
+        ):
+            raise ValueError(
+                "report.reference_match_keys must map filename entity keys to strings"
+            )
 
     if collect_metrics is not None and not isinstance(collect_metrics, dict):
         raise ValueError("collect_metrics must be a mapping")
@@ -116,6 +168,8 @@ def run(
         overwrite=overwrite,
     )
     if image is not None:
+        # Run workflow to process a single image
+
         if output_directory is None:
             raise ValueError("--output-directory is required with --image")
         image_path = Path(image).resolve()
@@ -144,7 +198,7 @@ def run(
 
         wf = complete_single_image_workflow(
             image=FileSet(files),
-            spine_path=destination("totalspineseg_dseg"),
+            segmentation_path=destination("totalspineseg_dseg"),
             canal_seg_path=destination("sct_canal_dseg"),
             straight_image_path=destination("straightened"),
             straight_seg_path=destination("straightened_dseg"),
@@ -153,6 +207,7 @@ def run(
             ),
             disc_path=destination("disc_metrics", "json"),
             canal_metrics_path=destination("canal_metrics", "json"),
+            report_path=destination("report", "pdf"),
             data_dir=Path(data_dir).resolve(),
             reference_image=NiftiGz(reference["image"])
             if reference is not None
@@ -172,6 +227,8 @@ def run(
             overwrite=overwrite,
         )
     else:
+        # Run workflow to process dataset
+
         if output_directory is not None:
             raise ValueError("--output-directory requires --image")
         if dataset_root is None or image_query is None or collect_metrics is None:
@@ -187,6 +244,9 @@ def run(
             columns=columns,
             collection_raw_query=collection_raw_query,
             collection_derivative_queries=collection_derivative_queries,
+            report_group_keys=(report or {}).get("group_keys"),
+            report_sort_order=(report or {}).get("sort_order"),
+            report_reference_match_keys=(report or {}).get("reference_match_keys"),
             **common,
         )
     return wf(worker=worker, rerun=rerun, propagate_rerun=True)
