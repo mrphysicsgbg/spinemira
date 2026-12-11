@@ -51,6 +51,7 @@ registration = [
 spinemira-canal-metrics = "spinemira.workflows.metrics.canal.cli:main"
 spinemira-disc-metrics = "spinemira.workflows.metrics.discs.cli:main"
 spinemira-collect-metrics = "spinemira.workflows.metrics.collect.cli:main"
+spinemira-convert-participants = "spinemira.io.convert_participants:cli"
 spinemira-normalize-histogram = "spinemira.workflows.normalization.histogram.cli:main"
 spinemira-normalize-scale = "spinemira.workflows.normalization.scale.cli:main"
 spinemira-totalspineseg = "spinemira.workflows.totalspineseg.cli:main"
