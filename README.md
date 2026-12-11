@@ -22,6 +22,7 @@ spinemira/
 │   └── logging.py           # Logging configuration
 │
 ├── io/                      # Input/Output operations
+│   ├── convert_participants.py  # Convert participant files from Excel to TSV
 │   └── mids.py              # MIDS dataset support
 │
 ├── pipelines/               # Pipeline configuration and utilities
@@ -64,18 +65,19 @@ spinemira provides the following command-line scripts that can be executed as mo
 
 ### Installed Scripts (via `pip install`)
 
-| Command                          | Description                                      |
-|----------------------------------|--------------------------------------------------|
-| `spinemira-disc-metrics`         | Run the disc analysis workflow                   |
-| `spinemira-canal-metrics`        | Calculate and plot spinal canal metrics          |
-| `spinemira-collect-metrics`      | Run the collect metrics workflow                 |
-| `spinemira-normalize-histogram`  | Run the normalize by histogram workflow          |
-| `spinemira-normalize-scale`      | Run the normalize by scaling workflow            |
-| `spinemira-totalspineseg`        | Run the earlier TotalSpineSeg workflow           |
-| `spinemira-segment-totalspineseg`| Segment spine structures with TotalSpineSeg      |
-| `spinemira-segment-musclemap`    | Segment muscles with MuscleMap                   |
-| `spinemira-segment-sct-canal`    | Segment the spinal canal in T2-weighted images   |
-| `spinemira-straighten`           | Straightens spines based on segmented canal      |
+| Command                          | Description                                       |
+|----------------------------------|---------------------------------------------------|
+| `spinemira-disc-metrics`         | Run the disc analysis workflow                    |
+| `spinemira-canal-metrics`        | Calculate and plot spinal canal metrics           |
+| `spinemira-collect-metrics`      | Run the collect metrics workflow                  |
+| `spinemira-convert-participants` | Convert participant file from Excel to TSV/CSV    |
+| `spinemira-normalize-histogram`  | Run the normalize by histogram workflow           |
+| `spinemira-normalize-scale`      | Run the normalize by scaling workflow             |
+| `spinemira-totalspineseg`        | Run the earlier TotalSpineSeg workflow            |
+| `spinemira-segment-totalspineseg`| Segment spine structures with TotalSpineSeg       |
+| `spinemira-segment-musclemap`    | Segment muscles with MuscleMap                    |
+| `spinemira-segment-sct-canal`    | Segment the spinal canal in T2-weighted images    |
+| `spinemira-straighten`           | Straightens spines based on segmented canal       |
 
 ### Segmentation
 
