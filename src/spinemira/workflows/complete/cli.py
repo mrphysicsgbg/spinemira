@@ -53,6 +53,7 @@ def run(
         "sort_order",
         "reference_match_keys",
         "table_columns",
+        "plot_mappings",
     }:
         raise ValueError(
             "Unknown report settings: "
@@ -64,6 +65,7 @@ def run(
                         "sort_order",
                         "reference_match_keys",
                         "table_columns",
+                        "plot_mappings",
                     }
                 )
             )
@@ -110,6 +112,22 @@ def run(
         ):
             raise ValueError(
                 "report.table_columns must map column names to JSON pointers"
+            )
+
+    if report is not None and "plot_mappings" in report:
+        plots = report["plot_mappings"]
+        if not isinstance(plots, dict) or any(
+            not isinstance(name, str)
+            or not isinstance(mapping, dict)
+            or not mapping
+            or any(
+                not isinstance(index, str) or not isinstance(pointer, str)
+                for index, pointer in mapping.items()
+            )
+            for name, mapping in plots.items()
+        ):
+            raise ValueError(
+                "report.plot_mappings must map plot names to nonempty index-to-JSON-pointer mappings (quote numeric indexes)"
             )
 
     if collect_metrics is not None and not isinstance(collect_metrics, dict):
@@ -187,6 +205,8 @@ def run(
     if image is not None:
         if (report or {}).get("table_columns"):
             raise ValueError("report.table_columns requires dataset mode")
+        if (report or {}).get("plot_mappings"):
+            raise ValueError("report.plot_mappings requires dataset mode")
         # Run workflow to process a single image
 
         if output_directory is None:
@@ -267,6 +287,7 @@ def run(
             report_sort_order=(report or {}).get("sort_order"),
             report_reference_match_keys=(report or {}).get("reference_match_keys"),
             report_table_columns=(report or {}).get("table_columns"),
+            report_plot_mappings=(report or {}).get("plot_mappings"),
             **common,
         )
     return wf(worker=worker, rerun=rerun, propagate_rerun=True)

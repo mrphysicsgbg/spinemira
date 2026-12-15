@@ -488,6 +488,7 @@ def complete_dataset_workflow(
     report_sort_order: dict[str, list[str]] | None = None,
     report_reference_match_keys: dict[str, str] | None = None,
     report_table_columns: dict[str, str] | None = None,
+    report_plot_mappings: dict[str, dict[str, str]] | None = None,
 ):
     """Run all processing and collection as one connected Pydra graph."""
     references = references or {}
@@ -602,7 +603,22 @@ def complete_dataset_workflow(
     )
 
     table_files = None
-    if report_table_columns:
+    plot_columns = {
+        title: {
+            index: f"plot_{plot_index}_{index_index}"
+            for index_index, index in enumerate(mapping)
+        }
+        for plot_index, (title, mapping) in enumerate(
+            (report_plot_mappings or {}).items()
+        )
+    }
+    plot_collection_columns = {
+        plot_columns[title][index]: pointer
+        for title, mapping in (report_plot_mappings or {}).items()
+        for index, pointer in mapping.items()
+    }
+    plot_files = None
+    if report_table_columns or plot_collection_columns:
         table_index = workflow.add(
             index_after_dependencies(
                 dataset_root=dataset_root, dependencies=dependencies.files
@@ -616,20 +632,30 @@ def complete_dataset_workflow(
         table_keys = workflow.add(
             raw_cache_keys(files=images.files), name="report_table_keys"
         )
-        table_entries = workflow.add(
-            collect_metrics_single_entry(
-                dataset_root=dataset_root,
-                participants=participants.file,
-                derivative_queries=queries,
-                columns=report_table_columns,
-                mids_index=table_index.file,
-                allow_missing=True,
+
+        def collect_report_data(columns, name):
+            return workflow.add(
+                collect_metrics_single_entry(
+                    dataset_root=dataset_root,
+                    participants=participants.file,
+                    derivative_queries=queries,
+                    columns=columns,
+                    mids_index=table_index.file,
+                    allow_missing=True,
+                )
+                .split(("raw", "raw_key"), raw=images.files, raw_key=table_keys.keys)
+                .combine("raw"),
+                name=name,
+            ).json
+
+        if report_table_columns:
+            table_files = collect_report_data(
+                report_table_columns, "report_table_entries"
             )
-            .split(("raw", "raw_key"), raw=images.files, raw_key=table_keys.keys)
-            .combine("raw"),
-            name="report_table_entries",
-        )
-        table_files = table_entries.json
+        if plot_collection_columns:
+            plot_files = collect_report_data(
+                plot_collection_columns, "report_plot_entries"
+            )
 
     reports = workflow.add(
         create_grouped_reports(
@@ -645,6 +671,13 @@ def complete_dataset_workflow(
             sort_order=report_sort_order,
             reference_match_keys=report_reference_match_keys,
             table_data=table_files,
+            plot_data=plot_files,
+            plot_columns=plot_columns,
+            participant_plot_columns=[
+                name
+                for name, pointer in plot_collection_columns.items()
+                if pointer == "/participant" or pointer.startswith("/participant/")
+            ],
             participant_table_columns=[
                 name
                 for name, pointer in (report_table_columns or {}).items()
