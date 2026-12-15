@@ -39,7 +39,13 @@ from spinemira.workflows.metrics.discs.workflow import (
 from spinemira.workflows.metrics.canal.workflow import (
     calc_canal_metrics_single_image_workflow,
 )
-from spinemira.workflows.metrics.collect.workflow import collect_metrics_workflow
+from spinemira.workflows.metrics.collect.workflow import (
+    collect_metrics_workflow,
+    index_after_dependencies,
+    process_single_entry as collect_metrics_single_entry,
+    raw_cache_keys,
+)
+from spinemira.tasks.mids import default_participants_file
 from spinemira.workflows.complete.report import create_grouped_reports
 
 SCALE_NORMALIZATION_LABEL = TotalSpineSegLabels.SPINAL_CANAL.value
@@ -481,6 +487,7 @@ def complete_dataset_workflow(
     report_group_keys: list[str] | None = None,
     report_sort_order: dict[str, list[str]] | None = None,
     report_reference_match_keys: dict[str, str] | None = None,
+    report_table_columns: dict[str, str] | None = None,
 ):
     """Run all processing and collection as one connected Pydra graph."""
     references = references or {}
@@ -579,6 +586,51 @@ def complete_dataset_workflow(
         .combine("image"),
         name="process_images",
     )
+
+    dependencies = workflow.add(
+        metric_dependencies(disc=processed.disc, canal=processed.canal),
+        name="metric_dependencies",
+    )
+
+    queries = (
+        collection_derivative_queries
+        if collection_derivative_queries is not None
+        else {
+            "disc_metrics": '`pipeline` == "disc_metrics"',
+            "canal_metrics": '`pipeline` == "canal_metrics"',
+        }
+    )
+
+    table_files = None
+    if report_table_columns:
+        table_index = workflow.add(
+            index_after_dependencies(
+                dataset_root=dataset_root, dependencies=dependencies.files
+            ),
+            name="report_table_index",
+        )
+        participants = workflow.add(
+            default_participants_file(dataset_root=dataset_root),
+            name="report_table_participants",
+        )
+        table_keys = workflow.add(
+            raw_cache_keys(files=images.files), name="report_table_keys"
+        )
+        table_entries = workflow.add(
+            collect_metrics_single_entry(
+                dataset_root=dataset_root,
+                participants=participants.file,
+                derivative_queries=queries,
+                columns=report_table_columns,
+                mids_index=table_index.file,
+                allow_missing=True,
+            )
+            .split(("raw", "raw_key"), raw=images.files, raw_key=table_keys.keys)
+            .combine("raw"),
+            name="report_table_entries",
+        )
+        table_files = table_entries.json
+
     reports = workflow.add(
         create_grouped_reports(
             image_paths=input_paths.paths,
@@ -592,24 +644,20 @@ def complete_dataset_workflow(
             else ["sub", "suffix"],
             sort_order=report_sort_order,
             reference_match_keys=report_reference_match_keys,
+            table_data=table_files,
+            participant_table_columns=[
+                name
+                for name, pointer in (report_table_columns or {}).items()
+                if pointer == "/participant" or pointer.startswith("/participant/")
+            ],
         ),
         name="group_reports",
     )
-    dependencies = workflow.add(
-        metric_dependencies(disc=processed.disc, canal=processed.canal),
-        name="metric_dependencies",
-    )
+
     destination = workflow.add(
         collection_path(directory=collected_dir.path), name="collection_path"
     )
-    queries = (
-        collection_derivative_queries
-        if collection_derivative_queries is not None
-        else {
-            "disc_metrics": '`pipeline` == "disc_metrics"',
-            "canal_metrics": '`pipeline` == "canal_metrics"',
-        }
-    )
+
     collected = workflow.add(
         collect_metrics_workflow(
             dataset_root=dataset_root,
@@ -623,6 +671,7 @@ def complete_dataset_workflow(
         ),
         name="collect_metrics",
     )
+
     return (
         collected.out,
         processed.disc,

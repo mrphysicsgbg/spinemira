@@ -52,12 +52,19 @@ def run(
         "group_keys",
         "sort_order",
         "reference_match_keys",
+        "table_columns",
     }:
         raise ValueError(
             "Unknown report settings: "
             + ", ".join(
                 sorted(
-                    set(report) - {"group_keys", "sort_order", "reference_match_keys"}
+                    set(report)
+                    - {
+                        "group_keys",
+                        "sort_order",
+                        "reference_match_keys",
+                        "table_columns",
+                    }
                 )
             )
         )
@@ -93,6 +100,16 @@ def run(
         ):
             raise ValueError(
                 "report.reference_match_keys must map filename entity keys to strings"
+            )
+
+    if report is not None and "table_columns" in report:
+        columns = report["table_columns"]
+        if not isinstance(columns, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in columns.items()
+        ):
+            raise ValueError(
+                "report.table_columns must map column names to JSON pointers"
             )
 
     if collect_metrics is not None and not isinstance(collect_metrics, dict):
@@ -168,6 +185,8 @@ def run(
         overwrite=overwrite,
     )
     if image is not None:
+        if (report or {}).get("table_columns"):
+            raise ValueError("report.table_columns requires dataset mode")
         # Run workflow to process a single image
 
         if output_directory is None:
@@ -247,6 +266,7 @@ def run(
             report_group_keys=(report or {}).get("group_keys"),
             report_sort_order=(report or {}).get("sort_order"),
             report_reference_match_keys=(report or {}).get("reference_match_keys"),
+            report_table_columns=(report or {}).get("table_columns"),
             **common,
         )
     return wf(worker=worker, rerun=rerun, propagate_rerun=True)

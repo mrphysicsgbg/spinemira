@@ -5,6 +5,7 @@ or replace pages without changing the workflow graph.
 """
 
 import colorsys
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import tempfile
@@ -31,6 +32,16 @@ from spinemira.io.mids import FILE_NAME_ENTITY_KEYS
 
 A4_PAPER_SIZE = (8.27, 11.69)
 REPORT_IMAGE_DPI = 300
+TABLE_VARIABLE_COLUMN_WIDTH = 0.32
+
+
+@dataclass(frozen=True)
+class ReportEntry:
+    image: Path
+    segmentation: Path
+    straight_image: Path
+    straight_segmentation: Path
+    canal_metrics: Path
 
 
 @python.define(outputs=["files"])
@@ -46,6 +57,8 @@ def create_grouped_reports(
     output_file: Path | None = None,
     sort_order: dict[str, list[str]] | None = None,
     reference_match_keys: dict[str, str] | None = None,
+    table_data: list[Json] | None = None,
+    participant_table_columns: list[str] | None = None,
 ) -> list[FileSet]:
     """Group the completed selected images by filename entities and publish PDFs."""
 
@@ -85,7 +98,14 @@ def create_grouped_reports(
             "report.group_keys must contain sub and unique filename entity keys (including suffix if desired)"
         )
 
-    groups: dict[tuple[str, ...], list[tuple[Path, Path, Path, Path, Path]]] = {}
+    if table_data is not None and len(table_data) != len(image_paths):
+        raise ValueError("Provide one report table entry per input image")
+    table_by_path = (
+        {path: data.fspath for path, data in zip(image_paths, table_data, strict=True)}
+        if table_data is not None
+        else None
+    )
+    groups: dict[tuple[str, ...], list[ReportEntry]] = {}
     for image_path, segmentation, straight, straight_segmentation, metrics in zip(
         image_paths,
         segmentations,
@@ -107,7 +127,7 @@ def create_grouped_reports(
             else (str(image_path),)
         )
         groups.setdefault(key, []).append(
-            (
+            ReportEntry(
                 image_path,
                 segmentation.fspath,
                 straight.fspath,
@@ -131,7 +151,7 @@ def create_grouped_reports(
                 additional_suffixes="report" if "suffix" in group_entities else None,
             )
         else:
-            name = f"{get_stem(entries[0][0])}_report.pdf"
+            name = f"{get_stem(entries[0].image)}_report.pdf"
 
         destination = (
             output_file if output_file is not None else output_directory / name
@@ -149,6 +169,8 @@ def create_grouped_reports(
                 destination,
                 _sort_report_entries(entries, sort_order),
                 reference_match_keys,
+                table_by_path,
+                participant_table_columns,
             )
 
         outputs.append(FileSet(destination))
@@ -156,7 +178,7 @@ def create_grouped_reports(
     return outputs
 
 
-def _sort_report_entries(entries, sort_order):
+def _sort_report_entries(entries: list[ReportEntry], sort_order):
     """Sort by configured entity priorities, then by path."""
     priorities = {
         key: {value: index for index, value in enumerate(values)}
@@ -164,11 +186,11 @@ def _sort_report_entries(entries, sort_order):
     }
 
     def sort_key(entry):
-        entities = extract_entities_from_path(entry[0])
+        entities = extract_entities_from_path(entry.image)
         return tuple(
             ranks.get(entities.get(key), len(ranks))
             for key, ranks in priorities.items()
-        ) + (str(entry[0]),)
+        ) + (str(entry.image),)
 
     return sorted(entries, key=sort_key)
 
@@ -236,7 +258,12 @@ def _annotate_canal_levels(ax, positions, level_coordinates):
 
 
 def _grouped_image_page(
-    entries, subject_id, *, labels=None, show_heading=True, straightened=False
+    entries: list[ReportEntry],
+    subject_id,
+    *,
+    labels=None,
+    show_heading=True,
+    straightened=False,
 ):
     """Render each image with and without its segmentation."""
     row_count = 4 if show_heading else 5
@@ -258,7 +285,10 @@ def _grouped_image_page(
         )
 
     rows = [
-        _sagittal(*(entry[2:4] if straightened else entry[:2])) for entry in entries
+        _sagittal(entry.straight_image, entry.straight_segmentation)
+        if straightened
+        else _sagittal(entry.image, entry.segmentation)
+        for entry in entries
     ]
     segmentation_labels = sorted(
         {label for _, mask, _ in rows for label in np.unique(mask) if label != 0}
@@ -270,7 +300,7 @@ def _grouped_image_page(
     }
 
     if labels is None:
-        labels = _comparison_labels([entry[0] for entry in entries])
+        labels = _comparison_labels([entry.image for entry in entries])
 
     for label, row_axes, (pixels, mask, spacing) in zip(
         labels, axes[: len(entries)], rows, strict=True
@@ -301,6 +331,98 @@ def _grouped_image_page(
             row_axes[0].spines[:].set_visible(False)
 
     fig.tight_layout(rect=(0, 0, 1, 0.87 if show_heading else 1), h_pad=3)
+    return fig
+
+
+def apply_table_style(table):
+    """Apply consistent typography, shading, and borders to a report table."""
+    table.auto_set_font_size(False)
+    table.set_fontsize(7)
+    for (row_index, column_index), cell in table.get_celld().items():
+        cell.set_edgecolor("#d5dce2")
+        cell.set_linewidth(0.5)
+        if row_index == 0:
+            cell.set_facecolor("#34495e")
+            cell.get_text().set_color("white")
+            cell.get_text().set_weight("bold")
+        else:
+            cell.set_facecolor("#f2f5f7" if row_index % 2 == 0 else "white")
+            cell.get_text().set_color("#263746")
+        if column_index == 0:
+            cell.get_text().set_ha("left")
+
+
+def _report_table_page(
+    subject_id, labels, table_rows=None, participant_columns=None, *, show_heading=True
+):
+    """Render the report heading and transposed participant and image tables."""
+    fig = plt.figure(figsize=A4_PAPER_SIZE)
+
+    if show_heading:
+        fig.suptitle("Spinemira: Subject report", fontsize=20, x=0.1, y=0.98, ha="left")
+        fig.text(
+            0.1,
+            0.945,
+            f"Subject: {subject_id}",
+            ha="left",
+            va="top",
+            fontsize=12,
+            color="#707070",
+        )
+
+    participant_columns = participant_columns or []
+    participant_metrics = (
+        [key for key in table_rows[0] if key in participant_columns]
+        if table_rows and show_heading
+        else []
+    )
+
+    image_metrics = (
+        [key for key in table_rows[0] if key not in participant_columns]
+        if table_rows
+        else []
+    )
+
+    table_top = 0.86 if show_heading else 0.97
+    participant_height = (
+        min(0.35, 0.03 * (len(participant_metrics) + 1)) if participant_metrics else 0
+    )
+    image_height = min(0.45, 0.03 * (len(image_metrics) + 1)) if image_metrics else 0
+    gap = 0.015 if participant_height and image_height else 0
+    table_bottom = table_top - participant_height - gap - image_height
+
+    def add_table(position, titles, metrics, rows):
+        table_axes = fig.add_axes(position)
+        table_axes.axis("off")
+        table = table_axes.table(
+            cellText=[
+                [key, *("" if row.get(key) is None else str(row[key]) for row in rows)]
+                for key in metrics
+            ],
+            colLabels=["Variable", *titles],
+            colWidths=[TABLE_VARIABLE_COLUMN_WIDTH]
+            + [(1 - TABLE_VARIABLE_COLUMN_WIDTH) / len(titles)] * len(titles),
+            cellLoc="center",
+            loc="center",
+            bbox=(0, 0, 1, 1),
+        )
+        apply_table_style(table)
+
+    if participant_metrics:
+        add_table(
+            (0.08, table_top - participant_height, 0.84, participant_height),
+            ["Participant"],
+            participant_metrics,
+            [table_rows[0]],
+        )
+
+    if image_metrics:
+        add_table(
+            (0.08, table_bottom, 0.84, image_height),
+            labels,
+            image_metrics,
+            table_rows,
+        )
 
     return fig
 
@@ -507,8 +629,10 @@ def _relative_canal_page(metrics, names, paths, match_keys=None):
 
 def _write_report(
     output_path: Path,
-    entries: list[tuple[Path, Path, Path, Path, Path]],
+    entries: list[ReportEntry],
     reference_match_keys: dict[str, str] | None = None,
+    table_by_path: dict[Path, Path] | None = None,
+    participant_table_columns: list[str] | None = None,
 ):
     """Write paginated image pages and shared canal plots."""
 
@@ -521,11 +645,11 @@ def _write_report(
     try:
         canals = []
         for entry in entries:
-            with open(entry[4], encoding="utf-8") as f:
+            with open(entry.canal_metrics, encoding="utf-8") as f:
                 canals.append(json.load(f))
 
-        subject_id = extract_entities_from_path(entries[0][0]).get(
-            "participant_id", entries[0][0].name
+        subject_id = extract_entities_from_path(entries[0].image).get(
+            "participant_id", entries[0].image.name
         )
 
         with PdfPages(temporary) as pdf:
@@ -536,21 +660,45 @@ def _write_report(
                 finally:
                     plt.close(fig)
 
-            image_entries = [entry[:4] for entry in entries]
-            comparison_labels = _comparison_labels([entry[0] for entry in entries])
-            page_ranges = [(0, 4)] + [
-                (start, start + 5) for start in range(4, len(image_entries), 5)
-            ]
-            pages = [(False, start, end) for start, end in page_ranges] + [
-                (True, start, start + 5) for start in range(0, len(image_entries), 5)
-            ]
-            for index, (straightened, start, end) in enumerate(pages):
+            comparison_labels = _comparison_labels([entry.image for entry in entries])
+            table_rows = None
+            if table_by_path is not None:
+                table_rows = []
+                for entry in entries:
+                    with open(table_by_path[entry.image], encoding="utf-8") as f:
+                        row = json.load(f)
+                    table_rows.append(row)
+            add_fig(
+                _report_table_page(
+                    subject_id,
+                    comparison_labels[:5],
+                    table_rows[:5] if table_rows is not None else None,
+                    participant_table_columns,
+                )
+            )
+            if table_rows and any(
+                key not in (participant_table_columns or []) for key in table_rows[0]
+            ):
+                for start in range(5, len(entries), 5):
+                    add_fig(
+                        _report_table_page(
+                            subject_id,
+                            comparison_labels[start : start + 5],
+                            table_rows[start : start + 5],
+                            participant_table_columns,
+                            show_heading=False,
+                        )
+                    )
+            pages = [
+                (False, start, start + 5) for start in range(0, len(entries), 5)
+            ] + [(True, start, start + 5) for start in range(0, len(entries), 5)]
+            for straightened, start, end in pages:
                 add_fig(
                     _grouped_image_page(
-                        image_entries[start:end],
+                        entries[start:end],
                         subject_id,
                         labels=comparison_labels[start:end],
-                        show_heading=index == 0,
+                        show_heading=False,
                         straightened=straightened,
                     )
                 )
@@ -561,7 +709,7 @@ def _write_report(
                 _relative_canal_page(
                     canals,
                     comparison_labels,
-                    [entry[0] for entry in entries],
+                    [entry.image for entry in entries],
                     reference_match_keys,
                 )
             )
