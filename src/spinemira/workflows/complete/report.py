@@ -6,9 +6,11 @@ or replace pages without changing the workflow graph.
 
 import colorsys
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 from pathlib import Path
 import tempfile
+import textwrap
 
 import numpy as np
 import SimpleITK as sitk
@@ -348,6 +350,29 @@ def _grouped_image_page(
     return fig
 
 
+def _format_table_value(value) -> str:
+    if value is None:
+        return ""
+
+    text = str(value)
+
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or len(text) <= 10
+    ):
+        return text
+
+    number = Decimal(text)
+
+    for precision in range(9, 0, -1):
+        formatted = format(number, f".{precision}g")
+        if len(formatted) <= 10:
+            return formatted
+
+    return format(number, ".0e")
+
+
 def apply_table_style(table):
     """Apply consistent typography, shading, and borders to a report table."""
     table.auto_set_font_size(False)
@@ -397,11 +422,26 @@ def _report_table_page(
         else []
     )
 
+    def wrap_headers(titles):
+        value_width = (1 - TABLE_VARIABLE_COLUMN_WIDTH) / len(titles)
+
+        max_chars = max(4, int(0.84 * A4_PAPER_SIZE[0] * 72 * value_width / 4.5))
+        return [
+            textwrap.fill(str(title), width=max_chars, break_long_words=True)
+            for title in titles
+        ]
+
     table_top = 0.86 if show_heading else 0.97
     participant_height = (
         min(0.35, 0.03 * (len(participant_metrics) + 1)) if participant_metrics else 0
     )
-    image_height = min(0.45, 0.03 * (len(image_metrics) + 1)) if image_metrics else 0
+
+    image_headers = wrap_headers(labels) if image_metrics else []
+    image_lines = max((header.count("\n") + 1 for header in image_headers), default=1)
+
+    image_height = (
+        min(0.45, 0.03 * (len(image_metrics) + image_lines)) if image_metrics else 0
+    )
     gap = 0.015 if participant_height and image_height else 0
     table_bottom = table_top - participant_height - gap - image_height
 
@@ -410,7 +450,7 @@ def _report_table_page(
         table_axes.axis("off")
         table = table_axes.table(
             cellText=[
-                [key, *("" if row.get(key) is None else str(row[key]) for row in rows)]
+                [key, *(_format_table_value(row[key]) for row in rows)]
                 for key in metrics
             ],
             colLabels=["Variable", *titles],
@@ -420,6 +460,10 @@ def _report_table_page(
             loc="center",
             bbox=(0, 0, 1, 1),
         )
+        header_lines = max(title.count("\n") + 1 for title in titles)
+        for column in range(len(titles) + 1):
+            cell = table[(0, column)]
+            cell.set_height(cell.get_height() * header_lines)
         apply_table_style(table)
 
     if participant_metrics:
@@ -433,7 +477,7 @@ def _report_table_page(
     if image_metrics:
         add_table(
             (0.08, table_bottom, 0.84, image_height),
-            labels,
+            image_headers,
             image_metrics,
             table_rows,
         )
@@ -443,7 +487,7 @@ def _report_table_page(
 
 def _set_metric_plot_layout(fig):
     """Use the same plot area and spacing on all metric pages."""
-    fig.subplots_adjust(left=0.13, right=0.97, bottom=0.1, top=0.87, hspace=0.2)
+    fig.subplots_adjust(left=0.13, right=0.97, bottom=0.1, top=0.87, hspace=0.5)
 
 
 def _canal_page(metrics, image_name=None):
