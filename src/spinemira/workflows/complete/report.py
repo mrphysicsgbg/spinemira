@@ -273,6 +273,12 @@ def _annotate_canal_levels(ax, positions, level_coordinates):
         )
 
 
+def _include_zero_on_y_axis(ax):
+    """Expand an automatically scaled y-axis to include zero."""
+    low, high = ax.get_ylim()
+    ax.set_ylim(min(low, 0), max(high, 0))
+
+
 def _grouped_image_page(
     entries: list[ReportEntry],
     subject_id,
@@ -542,6 +548,7 @@ def _canal_page(metrics, image_name=None):
         ax.set_ylabel(ylabel)
         ax.grid(True)
         _annotate_canal_levels(ax, all_positions, reference_levels)
+        _include_zero_on_y_axis(ax)
 
     axs[0].tick_params(top=True, labeltop=True)
     axs[-1].tick_params(bottom=True, labelbottom=True)
@@ -669,6 +676,7 @@ def _relative_canal_page(metrics, names, paths, match_keys=None):
         if not ax.lines:
             ax.text(0.5, 0.5, "No comparable data", transform=ax.transAxes, ha="center")
         _annotate_canal_levels(ax, reference.get("z_position", []), ref_levels)
+        _include_zero_on_y_axis(ax)
         ax.grid(True)
 
     axs[0].tick_params(top=True, labeltop=True)
@@ -755,6 +763,8 @@ def _metadata_plot_page(plot_columns, rows, labels, participant_columns=None):
         ax.set_title(title)
         ax.set_xticks(positions, list(mapping))
         ax.grid(True)
+
+        _include_zero_on_y_axis(ax)
 
     if handles:
         fig.legend(
