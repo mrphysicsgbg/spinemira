@@ -33,6 +33,7 @@ from spinemira.io.mids import FILE_NAME_ENTITY_KEYS
 A4_PAPER_SIZE = (8.27, 11.69)
 REPORT_IMAGE_DPI = 300
 TABLE_VARIABLE_COLUMN_WIDTH = 0.32
+METADATA_PLOTS_PER_PAGE = 6
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,9 @@ def create_grouped_reports(
     reference_match_keys: dict[str, str] | None = None,
     table_data: list[Json] | None = None,
     participant_table_columns: list[str] | None = None,
+    plot_data: list[Json] | None = None,
+    plot_columns: dict[str, dict[str, str]] | None = None,
+    participant_plot_columns: list[str] | None = None,
 ) -> list[FileSet]:
     """Group the completed selected images by filename entities and publish PDFs."""
 
@@ -100,6 +104,13 @@ def create_grouped_reports(
 
     if table_data is not None and len(table_data) != len(image_paths):
         raise ValueError("Provide one report table entry per input image")
+    if plot_data is not None and len(plot_data) != len(image_paths):
+        raise ValueError("Provide one report plot entry per input image")
+    plot_by_path = (
+        {path: data.fspath for path, data in zip(image_paths, plot_data, strict=True)}
+        if plot_data is not None
+        else None
+    )
     table_by_path = (
         {path: data.fspath for path, data in zip(image_paths, table_data, strict=True)}
         if table_data is not None
@@ -171,6 +182,9 @@ def create_grouped_reports(
                 reference_match_keys,
                 table_by_path,
                 participant_table_columns,
+                plot_by_path,
+                plot_columns,
+                participant_plot_columns,
             )
 
         outputs.append(FileSet(destination))
@@ -427,6 +441,11 @@ def _report_table_page(
     return fig
 
 
+def _set_metric_plot_layout(fig):
+    """Use the same plot area and spacing on all metric pages."""
+    fig.subplots_adjust(left=0.13, right=0.97, bottom=0.1, top=0.87, hspace=0.2)
+
+
 def _canal_page(metrics, image_name=None):
     """Plot each metric separately against shared horizontal physical z positions."""
 
@@ -507,7 +526,8 @@ def _canal_page(metrics, image_name=None):
             fontsize=8,
         )
 
-    fig.tight_layout(rect=(0, 0.03, 1, 0.92))
+    _set_metric_plot_layout(fig)
+
     return fig
 
 
@@ -622,8 +642,86 @@ def _relative_canal_page(metrics, names, paths, match_keys=None):
             ncol=3,
         )
 
-    fig.tight_layout(rect=(0, 0.03, 1, 0.92))
+    _set_metric_plot_layout(fig)
 
+    return fig
+
+
+def _metadata_plot_page(plot_columns, rows, labels, participant_columns=None):
+    """Plot mapped scalar values by configured index for each image."""
+
+    fig, axes = plt.subplots(
+        METADATA_PLOTS_PER_PAGE, 1, figsize=A4_PAPER_SIZE, squeeze=False
+    )
+
+    for ax in axes.flat[len(plot_columns) :]:
+        ax.axis("off")
+
+    fig.suptitle("Metadata")
+    handles = {}
+    participant_columns = set(participant_columns or [])
+
+    for ax, (title, mapping) in zip(
+        axes.flat[: len(plot_columns)], plot_columns.items(), strict=True
+    ):
+        positions = np.arange(len(mapping))
+        series = []
+
+        if rows and any(key in participant_columns for key in mapping.values()):
+            series.append(("Participant", rows[0], True, "#34495e"))
+
+        series.extend(
+            (label, row, False, plt.get_cmap("tab10")(index % 10))
+            for index, (row, label) in enumerate(zip(rows, labels, strict=True))
+        )
+
+        for label, row, is_participant, color in series:
+            values = []
+
+            for key in mapping.values():
+                value = (
+                    row.get(key)
+                    if (key in participant_columns) == is_participant
+                    else None
+                )
+                try:
+                    value = (
+                        float(value)
+                        if value is not None and not isinstance(value, bool)
+                        else np.nan
+                    )
+                except (TypeError, ValueError):
+                    value = np.nan
+
+                values.append(value if np.isfinite(value) else np.nan)
+
+            if np.isfinite(values).any():
+                (line,) = ax.plot(
+                    positions,
+                    values,
+                    marker="o",
+                    color=color,
+                    label=label,
+                )
+                handles.setdefault(label, line)
+
+        if not ax.lines:
+            ax.text(0.5, 0.5, "No data available", transform=ax.transAxes, ha="center")
+
+        ax.set_title(title)
+        ax.set_xticks(positions, list(mapping))
+        ax.grid(True)
+
+    if handles:
+        fig.legend(
+            list(handles.values()),
+            list(handles),
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.95),
+            fontsize="small",
+            ncol=3,
+        )
+    _set_metric_plot_layout(fig)
     return fig
 
 
@@ -633,6 +731,9 @@ def _write_report(
     reference_match_keys: dict[str, str] | None = None,
     table_by_path: dict[Path, Path] | None = None,
     participant_table_columns: list[str] | None = None,
+    plot_by_path: dict[Path, Path] | None = None,
+    plot_columns: dict[str, dict[str, str]] | None = None,
+    participant_plot_columns: list[str] | None = None,
 ):
     """Write paginated image pages and shared canal plots."""
 
@@ -704,6 +805,22 @@ def _write_report(
                 )
 
             add_fig(_canal_page(canals, comparison_labels))
+
+            if plot_by_path is not None and plot_columns:
+                plot_rows = []
+                for entry in entries:
+                    with open(plot_by_path[entry.image], encoding="utf-8") as f:
+                        plot_rows.append(json.load(f))
+                plots = list(plot_columns.items())
+                for start in range(0, len(plots), METADATA_PLOTS_PER_PAGE):
+                    add_fig(
+                        _metadata_plot_page(
+                            dict(plots[start : start + METADATA_PLOTS_PER_PAGE]),
+                            plot_rows,
+                            comparison_labels,
+                            participant_plot_columns,
+                        )
+                    )
 
             add_fig(
                 _relative_canal_page(
