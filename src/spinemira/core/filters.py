@@ -106,8 +106,8 @@ def multiple_regions_histogram_matching(
 
     if labels is None:
         # If labels are unspecified, use all unique and common labels in the label maps
-        labels = set(np.unique(src_label_map_arr)).union(
-            set(np.unique(ref_label_map_arr))
+        labels = set(map(int, np.unique(src_label_map_arr))).union(
+            map(int, np.unique(ref_label_map_arr))
         )
 
         # Remove background from labels
