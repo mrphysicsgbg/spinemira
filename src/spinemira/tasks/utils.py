@@ -154,3 +154,32 @@ def resolve_json_pointer(data: typing.Any, pointer: str) -> typing.Any:
         return None
 
     return value
+
+
+@python.define(outputs=["batches"])
+def split_batches(
+    items: list[Any], batch_size: int, identities: list[Path] | None = None
+) -> list[list[Any]]:
+    """Split items into consecutive batches of at most ``batch_size``.
+
+    Parameters
+    ----------
+    items : list of Any
+        Items to group in their original order.
+    batch_size : int
+        Maximum number of items per batch; must be positive.
+    identities : list of Path or None, optional
+        Paths identifying the items for caching, by default None.
+
+    Returns
+    -------
+    list of list of Any
+        Consecutive groups of items.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+
+    if identities is not None and len(identities) != len(items):
+        raise ValueError("Items and identities must have matching lengths")
+
+    return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
