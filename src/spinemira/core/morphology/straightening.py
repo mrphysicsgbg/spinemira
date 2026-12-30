@@ -799,7 +799,7 @@ def _skeleton_path(mask: np.ndarray, spacing: np.ndarray) -> np.ndarray:
         graph, directed=False, indices=starts, min_only=True, return_predecessors=True
     )
 
-    end = ends[np.argmin(distances[ends])]
+    end = int(ends[np.argmin(distances[ends])])
 
     if not np.isfinite(distances[end]):
         raise ValueError("skeleton endpoints are disconnected; adjust smoothing_mm")
@@ -807,7 +807,7 @@ def _skeleton_path(mask: np.ndarray, spacing: np.ndarray) -> np.ndarray:
     path = []
     while end != -9999:
         path.append(points[end])
-        end = predecessors[end]
+        end = int(predecessors[end])
 
     points = np.asarray(path[::-1])
     z_values = np.unique(points[:, 0])
