@@ -9,23 +9,20 @@ from fileformats.generic import File
 from fileformats.medimage import NiftiGz, NiftiGzX
 from pydra.compose import python, workflow
 import spinemira
-from spinemira.io.mids import get_stem
 from spinemira.tasks.mids import (
     index,
     initialize_derivative,
-    publish_derivative,
     query_mids,
 )
 from spinemira.tasks.segmentation import (
     _resolve_output_paths,
-    label_metadata,
-    attach_sidecar_data,
 )
 
 
 from spinemira.core.segmentation.labels import TotalSpineSegLabels
 from spinemira.io.mids import Layout, resolve_derivative
 from spinemira.tasks.segmentation import is_totalspineseg_available, run_totalspineseg
+from spinemira.tasks.utils import split_batches
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +44,34 @@ def select_related_images(
     axial_query: str,
     derivative: Path,
 ):
+    """Select sagittal and axial images and group them by subject.
+
+    Parameters
+    ----------
+    dataset_root : Path
+        Root of the dataset.
+    mids_index : File
+        Saved MIDS index.
+    image_query : str
+        Query selecting images to consider.
+    sagittal_query : str
+        Query selecting sagittal images from the selected images.
+    axial_query : str
+        Query selecting axial images from the selected images.
+    derivative : Path
+        Root of the output derivative.
+
+    Returns
+    -------
+    tuple of list of list of Path
+        Subject-grouped sagittal images, axial images, sagittal sources for
+        each axial image, sagittal output paths, and axial output paths.
+
+    Raises
+    ------
+    ValueError
+        If the sagittal and axial queries select the same image.
+    """
     layout = Layout(dataset_root, include_derivatives=True)
     layout.load_index(Path(mids_index))
     selected = layout.query(image_query)
@@ -102,6 +127,27 @@ def select_related_images(
 def select_localizers(
     sagittal: list[Path], labels: list[NiftiGz], sources: list[Path]
 ) -> list[NiftiGz]:
+    """Match each axial source image to its sagittal segmentation.
+
+    Parameters
+    ----------
+    sagittal : list of Path
+        Sagittal image paths.
+    labels : list of NiftiGz
+        Segmentations corresponding to the sagittal images.
+    sources : list of Path
+        Sagittal source image for each axial image.
+
+    Returns
+    -------
+    list of NiftiGz
+        Localizer segmentations in axial image order.
+
+    Raises
+    ------
+    RuntimeError
+        If a sagittal segmentation is missing.
+    """
     if len(sagittal) != len(labels) or any(label is None for label in labels):
         raise RuntimeError("Sagittal segmentation failed")
     mapping = dict(zip(sagittal, labels, strict=True))
@@ -110,7 +156,18 @@ def select_localizers(
 
 @python.define(outputs=["label_map"])
 def totalspineseg_localizer(label_map: NiftiGz) -> NiftiGz:
-    """Keep only TotalSpineSeg labels in a segmentation used as a localizer."""
+    """Keep only TotalSpineSeg labels in a localizer segmentation.
+
+    Parameters
+    ----------
+    label_map : NiftiGz
+        Segmentation used as a localizer.
+
+    Returns
+    -------
+    NiftiGz
+        Segmentation with other labels set to zero.
+    """
     image = sitk.ReadImage(str(label_map))
     values = sitk.GetArrayFromImage(image)
     values[~np.isin(values, [member.value for member in TotalSpineSegLabels])] = 0
@@ -126,61 +183,95 @@ def combine_results(
     sagittal_labels: list[NiftiGzX],
     axial_labels: list[NiftiGzX],
 ):
+    """Combine sagittal and axial segmentation results.
+
+    Parameters
+    ----------
+    sagittal_labels : list of NiftiGzX
+        Sagittal segmentations and their sidecars.
+    axial_labels : list of NiftiGzX
+        Axial segmentations and their sidecars.
+
+    Returns
+    -------
+    list of NiftiGzX
+        Sagittal results followed by axial results.
+    """
     return sagittal_labels + axial_labels
 
 
 @python.define(outputs=["label_maps"])
 def flatten_results(groups: list[list[NiftiGzX]]) -> list[NiftiGzX]:
+    """Flatten subject-grouped segmentation results.
+
+    Parameters
+    ----------
+    groups : list of list of NiftiGzX
+        Segmentation results grouped by subject.
+
+    Returns
+    -------
+    list of NiftiGzX
+        Segmentation results in group order.
+    """
     return [label for group in groups for label in group]
 
 
 @workflow.define(outputs=["label_map"])
 def totalspineseg_workflow(
-    image: NiftiGz,
-    output_label_map: Path,
+    image: list[NiftiGz] | NiftiGz,
+    output_label_map: Path | list[Path],
     data_dir: Path,
     device: str = "cpu",
     executable: str = "totalspineseg",
     quiet: bool = False,
     overwrite: bool = False,
-    localizer: NiftiGz | None = None,
+    localizer: list[NiftiGz] | NiftiGz | None = None,
     no_stalling: bool = True,
 ):
-    """Segment one image with TotalSpineSeg and publish its label sidecar."""
-    sidecar_path = output_label_map.with_name(get_stem(output_label_map) + ".json")
-    if output_label_map.exists() and sidecar_path.exists() and not overwrite:
-        return NiftiGzX(output_label_map, sidecar_path)
+    """Segment one image or a list and publish label maps with sidecars.
 
-    task = run_totalspineseg(
-        image=image,
-        data_dir=data_dir,
-        device=device,
-        quiet=quiet,
-        executable=executable,
-        localizer=localizer,
-        no_stalling=no_stalling,
-        collect_levels=False,
-    )
+    Parameters
+    ----------
+    image : NiftiGz or list of NiftiGz
+        Image or images to segment. List input filenames must be unique.
+    output_label_map : Path or list of Path
+        Destination or destinations corresponding to the input images.
+    data_dir : Path
+        Directory containing TotalSpineSeg model data.
+    device : str, optional
+        Inference device, by default "cpu".
+    executable : str, optional
+        TotalSpineSeg executable or path, by default "totalspineseg".
+    quiet : bool, optional
+        Suppress TotalSpineSeg output, by default False.
+    overwrite : bool, optional
+        Replace existing outputs, by default False.
+    localizer : NiftiGz or list of NiftiGz or None, optional
+        Aligned localizer segmentation or segmentations, by default None.
+    no_stalling : bool, optional
+        Pass ``--no-stalling`` to TotalSpineSeg, by default True.
 
-    segmented = workflow.add(task, name="run_segmentation")
-
-    label_map_with_sidecar = workflow.add(
-        attach_sidecar_data(
-            label_map=segmented.label_map,
-            labels=label_metadata("TotalSpineSeg", TotalSpineSegLabels),
+    Returns
+    -------
+    NiftiGzX or list of NiftiGzX
+        Published segmentations and sidecars, matching the input shape.
+    """
+    segmented = workflow.add(
+        run_totalspineseg(
+            image=image,
+            output_label_map=output_label_map,
+            data_dir=data_dir,
+            device=device,
+            executable=executable,
+            quiet=quiet,
+            overwrite=overwrite,
+            localizer=localizer,
+            no_stalling=no_stalling,
         ),
-        name="describe_labels",
+        name="run_segmentation",
     )
-
-    result = workflow.add(
-        publish_derivative(
-            file=label_map_with_sidecar.file,
-            destination=output_label_map,
-            overwrite=True,
-        ),
-        name="publish_derivative",
-    )
-    return result.file
+    return segmented.label_map
 
 
 @workflow.define(outputs=["label_map"])
@@ -196,8 +287,42 @@ def totalspineseglocalizer_workflow(
     quiet: bool = False,
     overwrite: bool = False,
     no_stalling: bool = True,
+    batch_size: int = 1,
 ):
-    """Segment sagittal scans first and use them to localize axial scans."""
+    """Segment sagittal scans first and use them to localize axial scans.
+
+    Parameters
+    ----------
+    sagittal : list of Path
+        Sagittal image paths.
+    axial : list of Path
+        Axial image paths.
+    sources : list of Path
+        Sagittal source image for each axial image.
+    sagittal_labels : list of Path
+        Output paths for sagittal segmentations.
+    axial_labels : list of Path
+        Output paths for axial segmentations.
+    data_dir : Path
+        Directory containing TotalSpineSeg model data.
+    device : str, optional
+        Inference device, by default "cpu".
+    executable : str, optional
+        TotalSpineSeg executable or path, by default "totalspineseg".
+    quiet : bool, optional
+        Suppress TotalSpineSeg output, by default False.
+    overwrite : bool, optional
+        Replace existing outputs, by default False.
+    no_stalling : bool, optional
+        Pass ``--no-stalling`` to TotalSpineSeg, by default True.
+    batch_size : int, optional
+        Maximum number of images per invocation, by default 1.
+
+    Returns
+    -------
+    list of NiftiGzX
+        Sagittal and axial segmentations with sidecars.
+    """
     options = dict(
         data_dir=data_dir,
         device=device,
@@ -206,18 +331,29 @@ def totalspineseglocalizer_workflow(
         overwrite=overwrite,
         no_stalling=no_stalling,
     )
-    sag = workflow.add(
+    sag_images = workflow.add(
+        split_batches(items=sagittal, batch_size=batch_size),
+        name="batch_sagittal_images",
+    )
+    sag_paths = workflow.add(
+        split_batches(items=sagittal_labels, batch_size=batch_size),
+        name="batch_sagittal_destinations",
+    )
+    sag_batched = workflow.add(
         totalspineseg_workflow(**options)
         .split(
             ("image", "output_label_map"),
-            image=sagittal,
-            output_label_map=sagittal_labels,
+            image=sag_images.batches,
+            output_label_map=sag_paths.batches,
         )
         .combine("image"),
         name="segment_sagittal",
     )
+    sag = workflow.add(
+        flatten_results(groups=sag_batched.label_map), name="flatten_sagittal"
+    )
     localizers = workflow.add(
-        select_localizers(sagittal=sagittal, labels=sag.label_map, sources=sources),
+        select_localizers(sagittal=sagittal, labels=sag.label_maps, sources=sources),
         name="select_localizers",
     )
     filtered = workflow.add(
@@ -226,19 +362,35 @@ def totalspineseglocalizer_workflow(
         .combine("label_map"),
         name="filter_localizers",
     )
-    ax = workflow.add(
+    ax_images = workflow.add(
+        split_batches(items=axial, batch_size=batch_size), name="batch_axial_images"
+    )
+    ax_paths = workflow.add(
+        split_batches(items=axial_labels, batch_size=batch_size),
+        name="batch_axial_destinations",
+    )
+    ax_locs = workflow.add(
+        split_batches(
+            items=filtered.label_map, batch_size=batch_size, identities=axial_labels
+        ),
+        name="batch_axial_localizers",
+    )
+    ax_batched = workflow.add(
         totalspineseg_workflow(**options)
         .split(
             ("image", "output_label_map", "localizer"),
-            image=axial,
-            output_label_map=axial_labels,
-            localizer=filtered.label_map,
+            image=ax_images.batches,
+            output_label_map=ax_paths.batches,
+            localizer=ax_locs.batches,
         )
         .combine("image"),
         name="segment_axial",
     )
+    ax = workflow.add(
+        flatten_results(groups=ax_batched.label_map), name="flatten_axial"
+    )
     result = workflow.add(
-        combine_results(sagittal_labels=sag.label_map, axial_labels=ax.label_map),
+        combine_results(sagittal_labels=sag.label_maps, axial_labels=ax.label_maps),
         name="combine_results",
     )
     return result.label_maps
@@ -258,8 +410,49 @@ def segment_dataset_workflow(
     sagittal_query: str = '`vp` == "sag"',
     axial_query: str = '`vp` == "ax"',
     no_stalling: bool = True,
+    batch_size: int = 1,
 ):
-    """Segment a dataset, optionally localizing axial scans with sagittal scans."""
+    """Segment a dataset, optionally using sagittal scans as axial localizers.
+
+    Parameters
+    ----------
+    dataset_root : Path
+        Root directory of the dataset.
+    image_query : str
+        Query selecting images to segment.
+    totalspineseg_data_dir : Path
+        Directory containing TotalSpineSeg model data.
+    output_derivative_name : str, optional
+        Name of the output derivative, by default "totalspineseg".
+    device : str, optional
+        Inference device, by default "cpu".
+    totalspineseg_executable : str, optional
+        TotalSpineSeg executable or path, by default "totalspineseg".
+    totalspineseg_quiet : bool, optional
+        Suppress TotalSpineSeg output, by default False.
+    overwrite : bool, optional
+        Replace existing outputs, by default False.
+    sagittal_first : bool, optional
+        Use sagittal segmentations as axial localizers, by default False.
+    sagittal_query : str, optional
+        Query selecting sagittal images, by default ``'`vp` == "sag"'``.
+    axial_query : str, optional
+        Query selecting axial images, by default ``'`vp` == "ax"'``.
+    no_stalling : bool, optional
+        Pass ``--no-stalling`` to TotalSpineSeg, by default True.
+    batch_size : int, optional
+        Maximum number of images per invocation, by default 1.
+
+    Returns
+    -------
+    list of NiftiGzX
+        Published segmentations and their sidecars.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the TotalSpineSeg executable is unavailable.
+    """
     if not is_totalspineseg_available(totalspineseg_executable):
         raise FileNotFoundError(
             f"Segmentation executable not available: {totalspineseg_executable}"
@@ -298,6 +491,7 @@ def segment_dataset_workflow(
                 quiet=totalspineseg_quiet,
                 overwrite=overwrite,
                 no_stalling=no_stalling,
+                batch_size=batch_size,
             )
             .split(
                 ("sagittal", "axial", "sources", "sagittal_labels", "axial_labels"),
@@ -314,14 +508,6 @@ def segment_dataset_workflow(
             flatten_results(groups=segmented.label_map), name="flatten_results"
         )
         return result.label_maps
-    child = totalspineseg_workflow(
-        data_dir=totalspineseg_data_dir,
-        device=device,
-        executable=totalspineseg_executable,
-        quiet=totalspineseg_quiet,
-        overwrite=overwrite,
-        no_stalling=no_stalling,
-    )
     images = workflow.add(
         query_mids(dataset_root=dataset_root, query=image_query, mids_index=mids.file),
         name="query_dataset",
@@ -330,12 +516,36 @@ def segment_dataset_workflow(
         _resolve_output_paths(files=images.files, derivative_folder=derivative.path),
         name="resolve_destinations",
     )
+    image_batches = workflow.add(
+        split_batches(
+            items=images.files,
+            batch_size=batch_size,
+            identities=destinations.label_maps,
+        ),
+        name="batch_images",
+    )
+    destination_batches = workflow.add(
+        split_batches(items=destinations.label_maps, batch_size=batch_size),
+        name="batch_destinations",
+    )
     result = workflow.add(
-        child.split(
+        totalspineseg_workflow(
+            data_dir=totalspineseg_data_dir,
+            device=device,
+            executable=totalspineseg_executable,
+            quiet=totalspineseg_quiet,
+            overwrite=overwrite,
+            no_stalling=no_stalling,
+        )
+        .split(
             ("image", "output_label_map"),
-            image=images.files,
-            output_label_map=destinations.label_maps,
-        ).combine("image"),
+            image=image_batches.batches,
+            output_label_map=destination_batches.batches,
+        )
+        .combine("image"),
         name="segment_images",
     )
-    return result.label_map
+    flattened = workflow.add(
+        flatten_results(groups=result.label_map), name="flatten_batches"
+    )
+    return flattened.label_maps
