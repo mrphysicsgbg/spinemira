@@ -512,7 +512,7 @@ def complete_dataset_workflow(
         )
 
     segmentation_dir = initialize("totalspineseg")
-    canal_dir = initialize("sct_canal_t2")
+    canal_dir = initialize("sct_canal")
     straight_dir = initialize("straightened")
     normalized_dir = initialize("histogram_normalized")
     scale_normalized_dir = initialize("scale_normalized")

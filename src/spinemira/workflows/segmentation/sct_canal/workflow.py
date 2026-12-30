@@ -1,4 +1,4 @@
-"""SCT sc_canal_t2 segmentation workflows."""
+"""SCT canal segmentation workflows."""
 
 from importlib.metadata import version
 from pathlib import Path
@@ -36,14 +36,14 @@ def segment_image_workflow(
         return NiftiGzX(output_label_map, sidecar_path)
 
     segmented = workflow.add(
-        run_sct_deepseg(image=image, model="sc_canal_t2", executable=executable),
+        run_sct_deepseg(image=image, model="canal", executable=executable),
         name="run_sct_deepseg",
     )
 
     label_map_with_sidecar = workflow.add(
         attach_sidecar_data(
             label_map=segmented.label_map,
-            labels={1: [{"source": "SCT sc_canal_t2", "name": "spinal_canal"}]},
+            labels={1: [{"source": "SCT canal", "name": "spinal_canal"}]},
         ),
         name="describe_labels",
     )
@@ -64,11 +64,11 @@ def segment_image_workflow(
 def segment_dataset_workflow(
     dataset_root: Path,
     image_query: str,
-    output_derivative_name: str = "sct_canal_t2",
+    output_derivative_name: str = "sct_canal",
     sct_deepseg_executable: str = "sct_deepseg",
     overwrite: bool = False,
 ):
-    """Segment selected T2-weighted MIDS images using SCT sc_canal_t2."""
+    """Segment selected T2-weighted MIDS images using SCT canal."""
 
     if not is_sct_deepseg_available(sct_deepseg_executable):
         raise FileNotFoundError(
@@ -84,7 +84,7 @@ def segment_dataset_workflow(
         initialize_derivative(
             dataset_root=dataset_root,
             derivative_name=output_derivative_name,
-            pipeline_name="SCT sc_canal_t2 - spinemira",
+            pipeline_name="SCT canal - spinemira",
             pipeline_version=version(spinemira.__package__),
         ),
         name="initialize_derivative",
