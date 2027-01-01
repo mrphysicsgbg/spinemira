@@ -47,6 +47,7 @@ from spinemira.workflows.metrics.collect.workflow import (
 )
 from spinemira.tasks.mids import default_participants_file
 from spinemira.workflows.complete.report import create_grouped_reports
+from spinemira.workflows.utils import make_error_tolerant_workflow_task
 
 SCALE_NORMALIZATION_LABEL = TotalSpineSegLabels.SPINAL_CANAL.value
 CENTERLINE_AND_CANAL_METRICS_LABELS = TotalSpineSegLabels.SPINAL_CANAL.value
@@ -455,6 +456,48 @@ def complete_single_image_workflow(
     )
 
 
+process_image_safely = make_error_tolerant_workflow_task(complete_single_image_workflow)
+
+
+@python.define(
+    outputs={
+        "paths": list[Path],
+        "disc": list[Json],
+        "canal": list[Json],
+        "straight_image": list[NiftiGz],
+        "straight_seg": list[NiftiGz],
+        "normalized": list[FileSet],
+        "segmentation": list[NiftiGz],
+        "indices": list[int],
+    }
+)
+def successful_images(images: list[FileSet], results: list[dict]):
+    """Collect successful outputs and their corresponding image paths."""
+    selected = [
+        (i, image, result)
+        for i, (image, result) in enumerate(zip(images, results, strict=True))
+        if result
+    ]
+    names = (
+        "disc",
+        "canal",
+        "straight_image",
+        "straight_seg",
+        "normalized",
+        "segmentation",
+    )
+    return (
+        [_select_main_path(image) for _, image, _ in selected],
+        *([result[name] for _, _, result in selected] for name in names),
+        [i for i, _, _ in selected],
+    )
+
+
+@python.define(outputs=["files"])
+def select_report_data(files: list[Json], indices: list[int]) -> list[Json]:
+    return [files[i] for i in indices]
+
+
 @workflow.define(
     outputs=[
         "metrics",
@@ -544,7 +587,7 @@ def complete_dataset_workflow(
         name="output_paths",
     )
     processed = workflow.add(
-        complete_single_image_workflow(
+        process_image_safely(
             data_dir=totalspineseg_data_dir,
             segmentation_label_intervals=segmentation_label_intervals,
             straightening_options=straightening_options,
@@ -561,6 +604,7 @@ def complete_dataset_workflow(
         .split(
             (
                 "image",
+                "failure_context",
                 "reference_image",
                 "reference_label_map",
                 "segmentation_path",
@@ -573,6 +617,7 @@ def complete_dataset_workflow(
                 "report_path",
             ),
             image=images.files,
+            failure_context=input_paths.paths,
             reference_image=paths.reference_images,
             reference_label_map=paths.reference_label_maps,
             segmentation_path=paths.segmentation,
@@ -588,8 +633,12 @@ def complete_dataset_workflow(
         name="process_images",
     )
 
+    successful = workflow.add(
+        successful_images(images=images.files, results=processed.result),
+        name="successful_images",
+    )
     dependencies = workflow.add(
-        metric_dependencies(disc=processed.disc, canal=processed.canal),
+        metric_dependencies(disc=successful.disc, canal=successful.canal),
         name="metric_dependencies",
     )
 
@@ -657,13 +706,24 @@ def complete_dataset_workflow(
                 plot_collection_columns, "report_plot_entries"
             )
 
+    if table_files is not None:
+        table_files = workflow.add(
+            select_report_data(files=table_files, indices=successful.indices),
+            name="select_report_table_data",
+        ).files
+    if plot_files is not None:
+        plot_files = workflow.add(
+            select_report_data(files=plot_files, indices=successful.indices),
+            name="select_report_plot_data",
+        ).files
+
     reports = workflow.add(
         create_grouped_reports(
-            image_paths=input_paths.paths,
-            segmentations=processed.segmentation,
-            straight_images=processed.straight_image,
-            straight_segmentations=processed.straight_seg,
-            canal_metrics=processed.canal,
+            image_paths=successful.paths,
+            segmentations=successful.segmentation,
+            straight_images=successful.straight_image,
+            straight_segmentations=successful.straight_seg,
+            canal_metrics=successful.canal,
             output_directory=report_dir.path,
             group_keys=report_group_keys
             if report_group_keys is not None
@@ -707,11 +767,11 @@ def complete_dataset_workflow(
 
     return (
         collected.out,
-        processed.disc,
-        processed.canal,
-        processed.straight_image,
-        processed.straight_seg,
-        processed.normalized,
+        successful.disc,
+        successful.canal,
+        successful.straight_image,
+        successful.straight_seg,
+        successful.normalized,
         reports.files,
     )
 
