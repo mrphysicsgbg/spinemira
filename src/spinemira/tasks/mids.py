@@ -475,6 +475,9 @@ def collect_entry_data(
         Dictionary defining how to extract data for each column. Keys are the column names
         in the output, and values are JSON pointers to the field in the extracted data.
         Use `/entities/` for path-extracted data and `/sidecar/` for sidecar file data.
+        A single `*` path segment expands an object into columns, substituting each
+        object key for `{}` in the column name. For example, `{"raw_entity_{}": "/raw/entities/*"}`
+        creates a column for each raw entity.
 
     Returns
     -------
@@ -512,12 +515,45 @@ def collect_entry_data(
                 data[name]["sidecar"] = Json(file).load()
                 break
 
-    # Resolve mappings
     mapped_data: dict[str, typing.Any] = {}
 
     for column_id, json_pointer in columns.items():
-        value = resolve_json_pointer(data, json_pointer)
-        mapped_data[column_id] = value
+        parts = json_pointer.split("/")
+
+        if "*" not in parts:
+            # Map simple json_pointer to column_id
+            mapped_data[column_id] = resolve_json_pointer(data, json_pointer)
+        else:
+            # Map with wild card
+
+            if (
+                not json_pointer.startswith("/")
+                or parts.count("*") != 1
+                or column_id.count("{}") != 1
+            ):
+                raise ValueError(
+                    "Wildcard mappings require one '*' pointer segment and one '{}' in the column name"
+                )
+
+            index = parts.index("*")
+            parent = resolve_json_pointer(data, "/".join(parts[:index]))
+
+            if parent is None:
+                continue
+
+            if not isinstance(parent, dict):
+                raise ValueError(
+                    f"Wildcard pointer must address an object: {json_pointer}"
+                )
+
+            suffix = "/".join(parts[index + 1 :])
+
+            for key, value in parent.items():
+                mapped_data[column_id.replace("{}", key)] = (
+                    resolve_json_pointer(value, "/" + suffix)
+                    if index + 1 < len(parts)
+                    else value
+                )
 
     # Save
     output_json_path = Path.cwd() / "collected.json"
